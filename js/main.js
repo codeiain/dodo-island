@@ -36,6 +36,11 @@ function update(dt) {
   for (const f of updateFruit(dt))
     for (const d of sim.colony) if (dist(d.x, d.z, f.x, f.z) < HEARING) hearThud(d, f);
   indexDodos(); // who is where, once per step (dodos move only a few centimetres a step)
+  // Each colony's size (dodos and eggs), for the population cap (see maxPerColony in BALANCE).
+  const sizes = sim.colonies.map(() => 0);
+  for (const d of sim.colony) sizes[d.colony]++;
+  for (const e of sim.eggs) sizes[e.colony]++;
+  sim.colonySize = sizes;
   for (const d of sim.colony.slice()) updateDodo(d, dt);
   // Feeling for others compares every dodo with every other, so twice a second is enough (the changes it
   // feels add up in between, so nothing is lost).
@@ -63,34 +68,44 @@ document.getElementById('loading').remove();
 const clock = new THREE.Clock();
 const savedEl = document.getElementById('saved');
 let frame = 0;
-// Each frame simulates `speed` × the real time that passed, in steps of at most 0.05 s (0.1 s at ×100 and
-// above, which halves the work). The simulation gets at most 40 ms of each frame so the page stays responsive;
-// if that isn't enough the sim runs as fast as the computer allows, and `sim.actualSpeed` says how fast that is.
-// At ×100 and ×1000 the simulation matters more than smooth pictures, so it gets more of each frame.
-const budget = () => sim.speed >= 1000 ? 150 : sim.speed >= 100 ? 70 : 40;
+// Each frame simulates `speed` × the real time that passed. Below ×100 the island is drawn every frame and the
+// simulation gets at most 40 ms of it, in steps of 0.05 s. At ×100 and above, drawing the 3D world stops (the
+// panels still update a few times a second) and the simulation gets almost all the time, in fast-mode steps
+// (BALANCE.fastStep); it's drawn again as soon as you slow down. Either way, if the computer can't keep up, it
+// runs as fast as it can and `sim.actualSpeed` says how fast that is.
+const fastNow = () => !sim.viewer && sim.speed >= 100;
+const speedWindow = { sim: 0, real: 0 };
 function tick() {
-  const BUDGET_MS = budget();
-  const real = clock.getDelta(), dt = Math.min(real, 0.05), want = dt * sim.speed, step = sim.speed >= 100 ? 0.1 : 0.05, t0 = performance.now();
+  const fast = fastNow(), BUDGET_MS = fast ? 220 : 40;
+  const real = clock.getDelta(), dt = Math.min(real, 0.05), want = (fast ? Math.min(real, 0.5) : dt) * sim.speed;
+  const step = fast ? (BALANCE.fastStep || 0.1) : 0.05, t0 = performance.now();
   let done = 0;
   // (A viewer doesn't simulate: the server does, and its positions arrive by the stream.)
   while (!sim.viewer && done < want - 1e-9 && performance.now() - t0 < BUDGET_MS) {
     const s = Math.min(step, want - done); update(s); done += s;
   }
-  // Speed actually reached: simulated seconds per real second (smoothed).
-  if (real > 0 && !sim.viewer) sim.actualSpeed = (sim.actualSpeed || 1) * 0.9 + (done / real) * 0.1;
-  for (const d of sim.colony) pose(d, dt, sim.speed, grown(d));
-  sea.position.y = -0.35 + Math.sin(sim.time * 0.8) * 0.05;
-  updateCamera(dt);
-  drawWeather(dt, cam.fx, cam.fz);
+  // Speed actually reached: simulated seconds per real second, measured over whole seconds (averaging each
+  // frame's ratio over-counted short frames).
+  if (!sim.viewer) {
+    speedWindow.sim += done; speedWindow.real += real;
+    if (speedWindow.real >= 1) { sim.actualSpeed = speedWindow.sim / speedWindow.real; speedWindow.sim = speedWindow.real = 0; }
+  }
+  document.body.classList.toggle('fast', fast);
+  if (!fast) {
+    for (const d of sim.colony) pose(d, dt, sim.speed, grown(d));
+    sea.position.y = -0.35 + Math.sin(sim.time * 0.8) * 0.05;
+    updateCamera(dt);
+    drawWeather(dt, cam.fx, cam.fz);
+  }
   // (A problem drawing the panels must never stop the island: it's logged and the next frame tries again.)
-  if (frame++ % 10 === 0) try {
+  if (frame++ % (fast ? 1 : 10) === 0) try {
     if (sim.viewer) selectPending();
     renderPanel(); showSpeed(); showFollow();
     const at = sim.viewer ? server.lastSaved : lastSaved && lastSaved.at, secs = at ? Math.round((Date.now() - at) / 1000) : null;
     savedEl.textContent = sim.viewer && !server.connected ? 'Reconnecting to the server…'
       : (sim.viewer ? 'Running on the server · ' : '') + (secs == null ? 'Not saved yet' : `Saved ${secs < 60 ? secs + ' s' : Math.round(secs / 60) + ' min'} ago`);
   } catch (e) { console.error('Drawing the panels failed:', e); }
-  renderer.render(scene, camera);
+  if (!fast) renderer.render(scene, camera);
   requestAnimationFrame(tick);
 }
 

@@ -32,7 +32,7 @@ export function startTrainer(count = Math.max(1, os.cpus().length - 1)) {
       pending.forEach((jobs, i) => {
         if (!jobs.length) return;
         outstanding[i] += jobs.length;
-        workers[i].postMessage({ type: 'jobs', jobs }, jobs.flatMap(j => [j.xs.buffer, j.rs.buffer, j.counts.buffer, j.nexts.buffer]));
+        workers[i].postMessage({ type: 'jobs', jobs }, jobs.flatMap(j => [j.xs.buffer, j.rs.buffer, j.ids.buffer, j.counts.buffer, j.nexts.buffer]));
         pending[i] = [];
       });
     },

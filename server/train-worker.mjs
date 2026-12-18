@@ -29,14 +29,23 @@ function forward(net, arr, off) {
   }
   return n;
 }
-function train(net, { xs, rs, counts, nexts, gamma, lr, count }) {
+function train(net, { xs, rs, ids, counts, nexts, gamma, lr, count }) {
   const { nIn, nH, w1, b1, w2, tail, h } = net;
+  const cache = net.cache || (net.cache = new Map()); // experience id -> value of its best next option
+  if (cache.size > 40000) cache.clear(); // (rare; a cleared entry just teaches with a plain reward once)
   let loss = 0, o = 0;
   for (let s = 0; s < count; s++) {
-    // The target: the reward, plus the value of the best option that came next (as targetOf in js/learner.js).
-    let best = -Infinity;
-    for (let k = 0; k < counts[s]; k++, o++) { forward(net, nexts, o * nIn); let y = tail[0]; for (let j = 0; j < nH; j++) y += w2[j] * h[j]; if (y > best) best = y; }
-    const target = rs[s] + gamma * (counts[s] ? best : 0);
+    // The target: the reward, plus the value of the best option that came next (as targetOf in js/learner.js),
+    // worked out here or remembered from the last 15 seconds (counts -1).
+    let best;
+    if (counts[s] < 0) best = cache.has(ids[s]) ? cache.get(ids[s]) : 0;
+    else if (counts[s] === 0) best = 0;
+    else {
+      best = -Infinity;
+      for (let k = 0; k < counts[s]; k++, o++) { forward(net, nexts, o * nIn); let y = tail[0]; for (let j = 0; j < nH; j++) y += w2[j] * h[j]; if (y > best) best = y; }
+      cache.set(ids[s], best);
+    }
+    const target = rs[s] + gamma * best;
     // Forward on the experience itself, then the gradient step.
     const off = s * nIn, n = forward(net, xs, off);
     let y = tail[0];

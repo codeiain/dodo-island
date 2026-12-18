@@ -22,6 +22,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const arg = (name, dflt) => { const i = process.argv.indexOf('--' + name); return i > 0 ? process.argv[i + 1] : dflt; };
 const PORT = +arg('port', 8080), DATA = path.resolve(arg('data', path.join(ROOT, 'data'))), SAVE_EVERY = +arg('save-every', 5) * 60000;
 let speed = arg('speed', 'max'); // 'max' or a number
+// Settings for long runs (see BALANCE in js/state.js): --life-pace 2, --max-per-colony 40, --fast-step 0.25
+const SETTINGS = { lifePace: arg('life-pace'), maxPerColony: arg('max-per-colony'), fastStep: arg('fast-step') };
 fs.mkdirSync(DATA, { recursive: true });
 const SEED_FILE = path.join(DATA, 'seed'), SAVE_FILE = path.join(DATA, 'island.save');
 const log = (...a) => console.log(new Date().toISOString().slice(0, 19).replace('T', ' '), ...a);
@@ -47,6 +49,7 @@ if (THREADS > 0) {
 
 await import('../js/main.js');
 const { sim, update, foundColony, BALANCE } = globalThis.__dodo;
+for (const [k, v] of Object.entries(SETTINGS)) if (v !== undefined) BALANCE[k] = +v;
 const save = await import('../js/save.js');
 const world = await import('../js/world.js');
 const crafts = await import('../js/crafts.js');
@@ -78,10 +81,14 @@ let lastCheckpoint = Date.now();
 setInterval(checkpoint, SAVE_EVERY);
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { try { checkpoint(); } finally { process.exit(0); } });
 
+const clients = new Set(); // viewers connected to the live stream
+
 // ---- Running it: in slices of ~25 ms, so the web server stays responsive ----
 let simReal = Date.now(), actual = 0, simStart = sim.time, realStart = Date.now();
 function run() {
-  const t0 = Date.now(), dt = speed === 'max' || +speed >= 20 ? 0.1 : 0.05;
+  // Fast mode: with nobody watching, bigger steps (BALANCE.fastStep) mean less work per game day.
+  const fast = speed === 'max' || +speed >= 20;
+  const t0 = Date.now(), dt = fast && !clients.size && BALANCE.fastStep ? BALANCE.fastStep : fast ? 0.1 : 0.05;
   // How much simulated time is due: all it can do at max, otherwise real time × speed (never catching up more than 2 s).
   let due = speed === 'max' ? Infinity : Math.min(2 * speed, (t0 - simReal) / 1000 * speed);
   simReal = t0;
@@ -133,8 +140,7 @@ function mind(id) {
     heard: d.heard, L: { decisions: d.L.decisions, avgReward: d.L.avgReward, avgLoss: d.L.avgLoss, lastOpts: d.L.lastOpts } };
 }
 
-const clients = new Set();
-setInterval(() => { const f = 'data: ' + JSON.stringify(frame()) + '\n\n'; for (const c of clients) c.res.write(f); }, 100);
+setInterval(() => { const f ='data: ' + JSON.stringify(frame()) + '\n\n'; for (const c of clients) c.res.write(f); }, 100);
 let stateTick = 0;
 setInterval(() => {
   if (!clients.size) return;

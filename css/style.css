@@ -35,6 +35,9 @@ button{pointer-events:auto;font:inherit;font-size:16px;min-height:44px;padding:0
 button:active{transform:translateY(2px);box-shadow:0 2px 0 #3a8aa3}
 button:disabled{opacity:.7;cursor:progress}
 [hidden]{display:none !important}
+#fastNote{display:none;position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);max-width:340px;padding:16px 20px;border-radius:16px;background:rgba(22,50,58,.85);color:#fff;text-align:center;pointer-events:none}
+body.fast #fastNote{display:block}
+body.fast #world{filter:grayscale(.6) brightness(.7)}
 button:focus-visible,summary:focus-visible{outline:3px solid #e2562f;outline-offset:2px}
 .hint{pointer-events:none;background:rgba(22,50,58,.7);color:#fff;border-radius:14px;padding:6px 12px;font-size:14px}
 #loading{position:fixed;inset:0;display:grid;place-items:center;color:#fff;font-size:22px}

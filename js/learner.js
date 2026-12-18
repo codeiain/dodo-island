@@ -126,21 +126,36 @@ export function lifeEnded(d, penalty) {
 // Practice: replay a batch of remembered experiences. Working out what each should teach (the target) happens
 // here; the training itself, the heaviest part, is done here too, or on the server by helper threads on other
 // CPU cores (globalThis.__trainer, see server/trainer.mjs), which train the network in shared memory.
+let expIds = 0; // experiences get an id when a helper first sees them (for its cache of targets)
 function replay(L) {
   const n = Math.min(L.batch || BATCH, L.buffer.length), trainer = globalThis.__trainer;
+  const stats = globalThis.__trainStats || (globalThis.__trainStats = { helper: 0, here: 0 });
   if (trainer && n && trainer.ready(L.net)) {
-    // The helper works out the targets too (it has the network): it gets each experience's input, reward and
-    // the inputs of the options that came next. Here it's only copying.
-    const nIn = L.net.nIn, batch = [];
+    // The helper works out the targets too (it has the network): it gets each experience's id, input and reward,
+    // and the inputs of the options that came next, unless it worked that experience's target out for this
+    // network in the last 15 seconds and still has it (the same cache as targetOf). Here it's only copying.
+    const nIn = L.net.nIn, batch = [], id = L.net.id;
     let next = 0;
-    for (let i = 0; i < n; i++) { const e = L.buffer[(Math.random() * L.buffer.length) | 0]; batch.push(e); next += e.next.length; }
-    const xs = new Float32Array(n * nIn), rs = new Float32Array(n), counts = new Int32Array(n), nexts = new Float32Array(next * nIn);
+    for (let i = 0; i < n; i++) {
+      const e = L.buffer[(Math.random() * L.buffer.length) | 0];
+      if (!e.id) e.id = ++expIds;
+      const cached = e.hNet === id && sim.time - e.hAt < 15;
+      if (!cached) { e.hNet = id; e.hAt = sim.time; next += e.next.length; }
+      batch.push([e, cached]);
+    }
+    const xs = new Float32Array(n * nIn), rs = new Float32Array(n), ids = new Float64Array(n), counts = new Int32Array(n), nexts = new Float32Array(next * nIn);
     let o = 0;
-    batch.forEach((e, i) => { xs.set(e.x, i * nIn); rs[i] = e.r; counts[i] = e.next.length; for (const f of e.next) { nexts.set(f, o * nIn); o++; } });
-    trainer.train(L.net, { xs, rs, counts, nexts, gamma: GAMMA, lr: LR, count: n });
+    batch.forEach(([e, cached], i) => {
+      xs.set(e.x, i * nIn); rs[i] = e.r; ids[i] = e.id;
+      counts[i] = cached ? -1 : e.next.length; // -1: use the cached target
+      if (!cached) for (const f of e.next) { nexts.set(f, o * nIn); o++; }
+    });
+    trainer.train(L.net, { xs, rs, ids, counts, nexts, gamma: GAMMA, lr: LR, count: n, now: sim.time });
     L.avgLoss = L.net.tail[1]; // (the helper keeps it up to date)
+    stats.helper++;
     return;
   }
+  stats.here++;
   let loss = 0;
   for (let i = 0; i < n; i++) {
     const e = L.buffer[(Math.random() * L.buffer.length) | 0];

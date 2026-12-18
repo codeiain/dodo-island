@@ -2,7 +2,7 @@
 import { THREE } from './util.js';
 import { camera, renderer } from './scene.js';
 import { R, ground, freeNear } from './world.js';
-import { sim, events } from './state.js';
+import { sim, events, BALANCE } from './state.js';
 import { dropFruit } from './fruit.js';
 import { start, asleep } from './behaviour.js';
 import { foundColony, addDodo } from './colony.js';
@@ -75,22 +75,20 @@ document.getElementById('call').onclick = () => {
   if (viewing()) return cmd({ cmd: 'call', id: d.id, x: t.x, z: t.z });
   start(d, { type: 'call', x: t.x, z: t.z, stop: 0.4, run: true, lock: true, why: 'You called me? Coming!' });
 };
-// ×100 and ×1000 run as fast as the computer allows: the button shows the speed actually reached.
-// On a server there's also "max": as fast as it can go, all the time (the best setting for long runs).
-const speeds = [1, 3, 8, 20, 100, 1000], serverSpeeds = [1, 3, 8, 20, 100, 1000, 'max'];
-const speedBtn = document.getElementById('speed');
-speedBtn.onclick = () => {
-  if (viewing()) { const next = serverSpeeds[(serverSpeeds.indexOf(server.speed === 'max' ? 'max' : +server.speed) + 1) % serverSpeeds.length]; server.speed = next; cmd({ cmd: 'speed', speed: next }); showSpeed(); return; }
-  sim.speed = speeds[(speeds.indexOf(sim.speed) + 1) % speeds.length]; sim.actualSpeed = sim.speed; showSpeed();
-};
-export function showSpeed() {
-  if (viewing()) {
-    const real = Math.round(server.actual);
-    speedBtn.textContent = (server.speed === 'max' ? 'Speed max' : 'Speed ×' + server.speed) + (real && (server.speed === 'max' || real < +server.speed * 0.9) ? ` (×${real})` : '');
-    return;
-  }
-  const real = Math.round(sim.actualSpeed || sim.speed);
-  speedBtn.textContent = 'Speed ×' + sim.speed + (sim.speed >= 20 && real < sim.speed * 0.9 ? ` (really ×${real})` : '');
+// Life pace and colony cap (BALANCE.lifePace, BALANCE.maxPerColony): how fast lives go, and how big a colony can
+// grow. In the browser they change the island here; on a server they're sent to it and change it for everyone.
+// They're saved with the island. (How fast time runs is the server's business: --speed.)
+const paceSel = document.getElementById('pace'), capSel = document.getElementById('cap');
+function setLife(key, value) {
+  BALANCE[key] = value;
+  if (viewing()) cmd({ cmd: 'balance', [key]: value }); else save();
+}
+paceSel.onchange = () => setLife('lifePace', +paceSel.value);
+capSel.onchange = () => setLife('maxPerColony', +capSel.value);
+// Keep the controls showing the island's settings (they can change from the server, or another viewer).
+export function showLifeControls() {
+  const pick = (sel, v) => { if (document.activeElement === sel) return; if (![...sel.options].some(o => +o.value === v)) sel.add(new Option(sel === paceSel ? '×' + v : String(v), v)); sel.value = String(v); };
+  pick(paceSel, BALANCE.lifePace || 1); pick(capSel, BALANCE.maxPerColony || 0);
 }
 // Add a dodo where you're looking, and follow it.
 const addBtn = document.getElementById('add');

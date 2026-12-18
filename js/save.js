@@ -11,7 +11,7 @@
 //
 // Not saved, to keep saves small: each dodo keeps only its 20 latest experiences for replay (its trained
 // brain holds what it has learned), what it was doing at that moment (it decides again), and fruit you dropped.
-import { sim, events } from './state.js';
+import { sim, events, BALANCE } from './state.js';
 import { MLP } from './nn.js';
 import { N_FEATURES, newLearner, TYPES } from './learner.js';
 import { TRAITS } from './genes.js';
@@ -127,6 +127,8 @@ function dodoData(d) {
 export function snapshot() {
   return {
     version: version(), inputs: N_FEATURES, types: TYPES.length, savedAt: Date.now(),
+    // The island's life pace and colony cap (set from the page's controls) go with it.
+    settings: { lifePace: BALANCE.lifePace, maxPerColony: BALANCE.maxPerColony },
     sim: { time: sim.time, species: sim.species, speciesAt: sim.speciesAt, stats: sim.stats, history: sim.history, founders: sim.founders, careAt: sim.careAt, selected: sim.selected && sim.selected.id,
       colonies: sim.colonies.map(c => ({ ...c, best: { ...c.best, net: netData(c.best.net), heritage: (c.best.heritage || []).slice(-KEEP_HERITAGE) } })) },
     dodos: sim.colony.map(dodoData),
@@ -142,13 +144,18 @@ export function snapshot() {
   };
 }
 
-let saving = false;
+// One save at a time; a save asked for while one is being written runs straight after it (so a quick second
+// change isn't lost).
+let saving = null, again = false;
 export async function save() {
-  if (!available() || saving) return false;
-  saving = true;
-  try { await put(snapshot()); lastSaved = { day: sim.time, at: Date.now() }; return true; }
-  catch (e) { console.warn('Saving failed', e); return false; }
-  finally { saving = false; }
+  if (!available()) return false;
+  if (saving) { again = true; return saving; }
+  saving = (async () => {
+    try { do { again = false; await put(snapshot()); lastSaved = { day: sim.time, at: Date.now() }; } while (again); return true; }
+    catch (e) { console.warn('Saving failed', e); return false; }
+    finally { saving = null; }
+  })();
+  return saving;
 }
 export let lastSaved = null;
 
@@ -195,6 +202,7 @@ export function restoreSnapshot(s) {
   for (const o of s.fires) lightFire(o.x, o.z, o.fuel).id = o.id;
 
   // The colonies and their dodos.
+  if (s.settings) Object.assign(BALANCE, s.settings);
   Object.assign(sim, { time: s.sim.time, species: s.sim.species, speciesAt: s.sim.speciesAt, stats: s.sim.stats, history: s.sim.history, founders: s.sim.founders, careAt: s.sim.careAt, eggs: [], colony: [],
     colonies: s.sim.colonies.map(c => ({ ...c, best: { ...c.best, net: netFrom(c.best.net) } })) });
   for (const o of s.dodos) {

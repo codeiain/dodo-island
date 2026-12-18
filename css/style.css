@@ -35,6 +35,9 @@ button{pointer-events:auto;font:inherit;font-size:16px;min-height:44px;padding:0
 button:active{transform:translateY(2px);box-shadow:0 2px 0 #3a8aa3}
 button:disabled{opacity:.7;cursor:progress}
 [hidden]{display:none !important}
+.ctl{pointer-events:auto;display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 6px 0 16px;border-radius:22px;background:#fff;color:#16323a;box-shadow:0 4px 0 #3a8aa3;font-size:16px}
+.ctl select{font:inherit;font-size:16px;min-height:36px;border:0;border-radius:18px;padding:0 10px;background:#e4f2f6;color:#16323a;cursor:pointer}
+.ctl select:focus-visible{outline:3px solid #e2562f;outline-offset:2px}
 #fastNote{display:none;position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);max-width:340px;padding:16px 20px;border-radius:16px;background:rgba(22,50,58,.85);color:#fff;text-align:center;pointer-events:none}
 body.fast #fastNote{display:block}
 body.fast #world{filter:grayscale(.6) brightness(.7)}

@@ -12,7 +12,7 @@ import { foundColony, updateEggs, newcomers, averageTraits, grown } from './colo
 import { renderPanel } from './ui.js';
 import { updateSpecies } from './species.js';
 import { restore, restoreNote, upgradeNote, startAutosave, save, lastSaved } from './save.js';
-import { updateCamera, cam, showSpeed, showFollow, selectPending } from './controls.js';
+import { updateCamera, cam, showLifeControls, showFollow, selectPending } from './controls.js';
 import { viewing, startViewer, server } from './viewer.js';
 
 
@@ -100,10 +100,10 @@ function tick() {
   // (A problem drawing the panels must never stop the island: it's logged and the next frame tries again.)
   if (frame++ % (fast ? 1 : 10) === 0) try {
     if (sim.viewer) selectPending();
-    renderPanel(); showSpeed(); showFollow();
+    renderPanel(); showLifeControls(); showFollow();
     const at = sim.viewer ? server.lastSaved : lastSaved && lastSaved.at, secs = at ? Math.round((Date.now() - at) / 1000) : null;
     savedEl.textContent = sim.viewer && !server.connected ? 'Reconnecting to the server…'
-      : (sim.viewer ? 'Running on the server · ' : '') + (secs == null ? 'Not saved yet' : `Saved ${secs < 60 ? secs + ' s' : Math.round(secs / 60) + ' min'} ago`);
+      : (sim.viewer ? `Running on the server${server.actual ? ` at ×${Math.round(server.actual)}` : ''} · ` : '') + (secs == null ? 'Not saved yet' : `Saved ${secs < 60 ? secs + ' s' : Math.round(secs / 60) + ' min'} ago`);
   } catch (e) { console.error('Drawing the panels failed:', e); }
   if (!fast) renderer.render(scene, camera);
   requestAnimationFrame(tick);

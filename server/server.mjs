@@ -49,7 +49,6 @@ if (THREADS > 0) {
 
 await import('../js/main.js');
 const { sim, update, foundColony, BALANCE } = globalThis.__dodo;
-for (const [k, v] of Object.entries(SETTINGS)) if (v !== undefined) BALANCE[k] = +v;
 const save = await import('../js/save.js');
 const world = await import('../js/world.js');
 const crafts = await import('../js/crafts.js');
@@ -68,6 +67,9 @@ if (fs.existsSync(SAVE_FILE)) {
 }
 if (!restored) { foundColony(); log('Started a new island (seed ' + seed + ')'); }
 else log(`Carrying on: day ${Math.floor(sim.time / 120) + 1}, ${sim.colony.length} dodos, generation ${sim.stats.maxGen}`);
+// Settings given when starting the server win over those saved with the island (set from the page's controls).
+for (const [k, v] of Object.entries(SETTINGS)) if (v !== undefined) BALANCE[k] = +v;
+log(`Life pace ×${BALANCE.lifePace}, colony cap ${BALANCE.maxPerColony || 'none'}`);
 
 function checkpoint() {
   const t0 = Date.now(), tmp = SAVE_FILE + '.tmp';
@@ -161,6 +163,12 @@ function command(c, client) {
     case 'call': if (d) start(d, { type: 'call', x: c.x, z: c.z, stop: 0.4, run: true, lock: true, why: 'You called me? Coming!' }); return { ok: true };
     case 'add': { const n = addDodo(c.x, c.z); return { ok: true, id: n.id }; }
     case 'speed': speed = c.speed === 'max' ? 'max' : Math.max(0, +c.speed || 1); simReal = Date.now(); log('Speed set to', speed); return { ok: true };
+    // Life pace and colony cap from a viewer's controls (saved with the island).
+    case 'balance': {
+      if (c.lifePace !== undefined) { const v = +c.lifePace; if (!(v >= 0.5 && v <= 5)) return { ok: false, error: 'life pace must be 0.5–5' }; BALANCE.lifePace = v; log('Life pace set to', v); }
+      if (c.maxPerColony !== undefined) { const v = Math.round(+c.maxPerColony); if (!(v >= 0 && v <= 1000)) return { ok: false, error: 'colony cap must be 0–1000' }; BALANCE.maxPerColony = v; log('Colony cap set to', v || 'no limit'); }
+      return { ok: true };
+    }
     case 'new': events.length = 0; foundColony(); checkpoint(); for (const cl of clients) cl.fresh = true; log('New colony started from a viewer'); return { ok: true };
     case 'save': checkpoint(); return { ok: true };
     default: return { ok: false, error: 'unknown command' };

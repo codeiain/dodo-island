@@ -1,0 +1,49 @@
+// The genetic algorithm: genomes, crossover and mutation.
+//
+// A genome is a set of body traits, a colour, and a brain (neural network).
+// There is no fitness formula: selection is natural. Dodos that stay fed long
+// enough to mate pass their genes on; those that starve or die young don't.
+import { MLP, gauss } from './nn.js';
+import { N_FEATURES } from './learner.js';
+
+// Each trait has a cost as well as a benefit, so no value is simply best.
+export const TRAITS = {
+  speed:      { min: 0.7,  max: 1.4, label: 'Speed',      help: 'moves faster, but moving costs more energy' },
+  sight:      { min: 3.5,  max: 9,   label: 'Sight',      help: 'sees further, but burns more food' },
+  metabolism: { min: 0.7,  max: 1.3, label: 'Metabolism', help: 'recovers faster asleep, but gets hungry faster' },
+  size:       { min: 0.85, max: 1.2, label: 'Size',       help: 'survives starving longer, but needs more food' },
+};
+const KEYS = Object.keys(TRAITS);
+const clamp = (k, v) => Math.min(TRAITS[k].max, Math.max(TRAITS[k].min, v));
+
+export const MUTATION = { trait: 0.4, traitAmount: 0.08, brain: 0.1, brainAmount: 0.05 };
+
+export function randomGenes() {
+  const g = { hue: Math.random(), brain: new MLP(N_FEATURES, 24) };
+  for (const k of KEYS) {
+    const t = TRAITS[k], mid = (t.min + t.max) / 2;
+    g[k] = clamp(k, mid + (Math.random() - 0.5) * (t.max - t.min) * 0.5);
+  }
+  return g;
+}
+
+// Child genome from two parents (their genomes and current networks). Traits: a random blend of the two (blend
+// crossover), then maybe a mutation. Brain: built from the parents' brains as
+// they are now, including what they learned in life, then mutated a little.
+export function breed(a, b, netA, netB) {
+  const g = {};
+  for (const k of KEYS) {
+    const t = TRAITS[k], w = Math.random();
+    let v = a[k] * w + b[k] * (1 - w);
+    if (Math.random() < MUTATION.trait) v += gauss() * MUTATION.traitAmount * (t.max - t.min);
+    g[k] = clamp(k, v);
+  }
+  // Colour: mid-way round the colour wheel between the parents, plus drift.
+  let dh = b.hue - a.hue; dh -= Math.round(dh);
+  g.hue = (a.hue + dh * Math.random() + gauss() * 0.07 + 1) % 1;
+  g.brain = MLP.cross(netA, netB).mutate(MUTATION.brain, MUTATION.brainAmount);
+  return g;
+}
+
+// Normalised 0..1 position of a trait value in its range (for bars and charts).
+export const norm = (k, v) => (v - TRAITS[k].min) / (TRAITS[k].max - TRAITS[k].min);

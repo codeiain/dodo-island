@@ -5,6 +5,7 @@ canvas{display:block}
 #world{touch-action:none;cursor:grab}
 #world:active{cursor:grabbing}
 header{position:fixed;left:16px;top:16px;right:16px;display:flex;gap:12px;align-items:flex-start;justify-content:space-between;pointer-events:none;flex-wrap:wrap}
+.left{display:grid;gap:10px;justify-items:start}
 h1{margin:0;font-size:clamp(28px,5vw,44px);line-height:1.05;font-weight:600;color:#fff;text-shadow:0 2px 0 #3a8aa3}
 .panel{pointer-events:auto;background:var(--card);border-radius:16px;padding:10px 14px;box-shadow:0 6px 20px rgba(10,50,60,.18);color:#16323a;width:min(310px,100%);max-height:calc(100vh - 110px);overflow:auto}
 summary{cursor:pointer;font-weight:600;font-size:17px;min-height:28px}
@@ -33,3 +34,14 @@ button:active{transform:translateY(2px);box-shadow:0 2px 0 #3a8aa3}
 button:focus-visible,summary:focus-visible{outline:3px solid #e2562f;outline-offset:2px}
 .hint{pointer-events:none;background:rgba(22,50,58,.7);color:#fff;border-radius:14px;padding:6px 12px;font-size:14px}
 #loading{position:fixed;inset:0;display:grid;place-items:center;color:#fff;font-size:22px}
+#pop,#genes{margin:4px 0;font-size:14px}
+#roster{display:grid;gap:4px;margin:6px 0}
+#roster button{display:grid;grid-template-columns:14px minmax(0,1fr) 54px;gap:8px;align-items:center;min-height:40px;padding:4px 8px;border-radius:10px;box-shadow:none;background:#eef6f8;text-align:left;font-size:14px}
+#roster button[aria-pressed=true]{background:#16323a;color:#fff}
+#roster .sw{width:14px;height:14px;border-radius:50%}
+#roster small{display:block;font-size:12px;opacity:.75}
+.mini{display:grid;gap:3px}
+.mini i{display:block;height:5px;border-radius:5px}
+#evo{width:100%;height:auto;aspect-ratio:560/260;margin-top:4px;border-radius:10px;background:#eef6f8}
+#traits li span{opacity:.75}
+#news{font-size:13px}

@@ -1,185 +1,227 @@
-// Carrying out actions: walking, eating, foraging, sleeping, and the body's needs.
+// Carrying out actions (walking, eating, foraging, sleeping, courting), the
+// body's needs, and death. Every function works on one dodo `d`.
 import { rand, dist } from './util.js';
-import { S, sim } from './state.js';
-import { things, blocked, freeNear } from './world.js';
-import { M, learn, perceive, resetMemory } from './memory.js';
+import { sim, note, CAP, MATE_COOLDOWN, STARVE_LIMIT } from './state.js';
+import { things, blocked } from './world.js';
+import { learn, perceive, avoid } from './memory.js';
 import { choose } from './brain.js';
-import { record, penalise, died, COLLAPSE_PENALTY } from './learner.js';
+import { record, reward, lifeEnded, REWARD } from './learner.js';
 import { eatFruit } from './fruit.js';
+import { canMate, layEgg, removeDodo, age } from './colony.js';
 
-export function start(o) {
-  S.act = o; o.t0 = sim.time; S.phase = 'go'; S.pt = 0; S.side = Math.random() < 0.5 ? 1 : -1;
-  S.thought = o.by === 'net' ? o.why + ' (learned)' : o.why;
+export function start(d, o) {
+  d.act = o; o.t0 = sim.time; d.phase = 'go'; d.pt = 0; d.side = Math.random() < 0.5 ? 1 : -1;
+  d.thought = o.by === 'net' ? o.why + ' (learned)' : o.why;
 }
-function finish() { S.act = null; }
+function finish(d) { d.act = null; }
 
 // Ask the brain, and start whatever it picks.
-export function think(force) {
-  const c = choose(force);
-  if (c) { record(c.pick, c.opts); start(c.pick); }
+export function think(d, force) {
+  const c = choose(d, force);
+  if (c) { record(d, c.pick, c.opts); start(d, c.pick); }
 }
 
-// A fruit landed: he hears it (unless asleep) and reconsiders.
-export function hearThud(f) {
-  if (S.act && S.act.type === 'sleep') return;
-  S.heard = { x: f.position.x, z: f.position.z };
-  perceive(); think(true);
+export const asleep = d => d.act && d.act.type === 'sleep' && d.phase === 'do';
+
+// A fruit landed nearby: he hears it (unless asleep) and reconsiders.
+export function hearThud(d, f) {
+  if (asleep(d) || (d.act && d.act.lock)) return;
+  d.heard = { x: f.position.x, z: f.position.z };
+  perceive(d); think(d, true);
 }
 
-function resolveHeard(found) {
-  if (!S.heard) return;
-  const before = M.trust;
-  M.trust += found ? 0.35 * (1 - M.trust) : -0.3 * M.trust;
-  if (found && before < 0.5 && M.trust >= 0.5) learn('A thud from the sky means fruit!');
-  else if (found) learn('Thud led to fruit again');
-  else learn('Heard a thud but found nothing');
-  S.heard = null;
+function resolveHeard(d, found) {
+  if (!d.heard) return;
+  const m = d.mem, before = m.trust;
+  m.trust += found ? 0.35 * (1 - m.trust) : -0.3 * m.trust;
+  if (found && before < 0.5 && m.trust >= 0.5) learn(d, 'A thud from the sky means fruit!');
+  else if (found) learn(d, 'Thud led to fruit again');
+  else learn(d, 'Heard a thud but found nothing');
+  d.heard = null;
 }
 
 // Steer round obstacles toward a target.
-function stepToward(tx, tz, speed, dt) {
-  const want = Math.atan2(tx - S.x, tz - S.z);
+function stepToward(d, tx, tz, speed, dt) {
+  const want = Math.atan2(tx - d.x, tz - d.z);
   let go = null;
   for (const off of [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2, 1.7, -1.7, 2.4, -2.4]) {
-    const a = want + off * S.side;
-    if (!blocked(S.x + Math.sin(a) * 0.7, S.z + Math.cos(a) * 0.7)) { go = a; break; }
+    const a = want + off * d.side;
+    if (!blocked(d.x + Math.sin(a) * 0.7, d.z + Math.cos(a) * 0.7)) { go = a; break; }
   }
   if (go === null) return;
-  let diff = go - S.dir; diff = Math.atan2(Math.sin(diff), Math.cos(diff));
-  S.dir += diff * Math.min(1, dt * 7);
-  const nx = S.x + Math.sin(S.dir) * speed * dt, nz = S.z + Math.cos(S.dir) * speed * dt;
-  if (!blocked(nx, nz)) { S.x = nx; S.z = nz; }
+  let diff = go - d.dir; diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+  d.dir += diff * Math.min(1, dt * 7);
+  const nx = d.x + Math.sin(d.dir) * speed * dt, nz = d.z + Math.cos(d.dir) * speed * dt;
+  if (!blocked(nx, nz)) { d.x = nx; d.z = nz; }
 }
 
-function arrive(a) {
+function arrive(d, a) {
   if (a.type === 'heard') {
-    const f = S.fruit.find(f => dist(f.position.x, f.position.z, S.x, S.z) < 2.5);
-    if (f) { f.userData.seen = true; start({ type: 'fruit', ref: f, x: f.position.x, z: f.position.z, stop: 0.85, why: 'Fruit! Just as I hoped.' }); }
-    else { resolveHeard(false); finish(); }
+    const f = sim.fruit.find(f => dist(f.position.x, f.position.z, d.x, d.z) < 2.5);
+    if (f) { f.userData.seenBy.add(d.id); start(d, { type: 'fruit', ref: f, x: f.position.x, z: f.position.z, stop: 0.85, why: 'Fruit! Just as I hoped.' }); }
+    else { resolveHeard(d, false); finish(d); }
   }
   if (a.type === 'sleep') {
-    const p = things.find(t => t.kind === 'palm' && dist(t.x, t.z, S.x, S.z) < 2.7);
-    S.sleepPalm = !!p;
-    S.sleepRate = (p ? 4 : 2) * rand(0.9, 1.1);
-    S.sleepE0 = S.energy; S.sleepT0 = sim.time;
+    const p = things.find(t => t.kind === 'palm' && dist(t.x, t.z, d.x, d.z) < 2.7);
+    d.sleepPalm = !!p;
+    // Faster metabolism recovers faster.
+    d.sleepRate = (p ? 4 : 2) * d.genes.metabolism * rand(0.9, 1.1);
+    d.sleepE0 = d.energy; d.sleepT0 = sim.time;
+  }
+  if (a.type === 'mate') {
+    const p = a.ref;
+    if (canMate(d) && canMate(p) && sim.colony.includes(p)) {
+      start(p, { type: 'court', x: null, lock: true, ref: d, why: `${d.name} is courting me!` });
+      d.thought = `${p.name} likes me too!`;
+    } else {
+      avoid(d, p, 30);
+      d.thought = `${p.name} isn't interested right now.`;
+      finish(d);
+    }
   }
 }
 
 // Bush foraging: check for berries, update what he believes about the bush, eat.
-function forage(a) {
+function forage(d, a) {
   const k = a.ref, t = k.t;
   if (!a.checked) {
-    S.anim = 'peck';
-    if (S.pt < 1.2) return;
+    d.anim = 'peck';
+    if (d.pt < 1.2) return;
     a.checked = true; a.ate = 0;
     const b = t.berries;
     if (k.fruitful && b < 3) {
       const grown = b - k.left, gap = sim.time - k.last;
       if (grown > 0) {
         const old = k.rate; k.rate += 0.5 * (gap / grown - k.rate);
-        if (Math.abs(old - k.rate) > 3) learn(`${t.name} regrows a berry every ~${Math.round(k.rate)}s`);
+        if (Math.abs(old - k.rate) > 3) learn(d, `${t.name} regrows a berry every ~${Math.round(k.rate)}s`);
       }
     }
     k.v += 0.5 * (b - k.v); k.visits++;
-    if (b > 0 && !k.fruitful) { k.fruitful = true; learn(`${t.name} grows berries!`); }
-    if (b === 0 && !k.fruitful && k.visits === 2) learn(`${t.name} never seems to have berries`);
-    if (b === 0) S.thought = k.fruitful ? 'Empty. Too soon, I guess.' : 'Nothing here.';
-    a.next = S.pt;
+    if (b > 0 && !k.fruitful) { k.fruitful = true; learn(d, `${t.name} grows berries!`); }
+    if (b === 0 && !k.fruitful && k.visits === 2) learn(d, `${t.name} never seems to have berries`);
+    if (b === 0) d.thought = k.fruitful ? 'Empty. Someone beat me to it, or too soon.' : 'Nothing here.';
+    a.next = d.pt;
   }
-  if (t.berries > 0 && S.food < 92) {
-    S.anim = 'eat';
-    if (S.pt - a.next > 0.8) { t.berries--; S.food = Math.min(100, S.food + 18); a.next = S.pt; a.ate++; }
-  } else if (S.pt - a.next > 0.4) {
+  if (t.berries > 0 && d.food < 92) {
+    d.anim = 'eat';
+    if (d.pt - a.next > 0.8) { t.berries--; d.food = Math.min(100, d.food + 18); a.next = d.pt; a.ate++; }
+  } else if (d.pt - a.next > 0.4) {
     k.left = t.berries; k.last = sim.time;
-    if (a.ate) S.thought = `Ate ${a.ate} berr${a.ate > 1 ? 'ies' : 'y'}. Yum.`;
-    finish();
+    if (a.ate) d.thought = `Ate ${a.ate} berr${a.ate > 1 ? 'ies' : 'y'}. Yum.`;
+    finish(d);
   }
 }
 
-function sleep(dt) {
-  S.anim = 'sleep';
-  S.energy = Math.min(100, S.energy + S.sleepRate * dt);
-  const hungry = S.food < 6;
-  if (S.energy >= 98 || hungry) {
-    const dur = sim.time - S.sleepT0;
+function sleep(d, dt) {
+  d.anim = 'sleep';
+  d.energy = Math.min(100, d.energy + d.sleepRate * dt);
+  const hungry = d.food < 6;
+  if (d.energy >= 98 || hungry) {
+    const dur = sim.time - d.sleepT0;
     if (dur > 2) {
-      const q = (S.energy - S.sleepE0) / dur;
-      M.naps.push({ x: S.x, z: S.z, palm: S.sleepPalm, q });
-      learn(`Nap ${S.sleepPalm ? 'in palm shade' : 'in the open'}: ${S.sleepPalm ? 'very restful' : 'so-so'}`);
+      d.mem.naps.push({ x: d.x, z: d.z, palm: d.sleepPalm, q: (d.energy - d.sleepE0) / dur });
+      learn(d, `Nap ${d.sleepPalm ? 'in palm shade' : 'in the open'}: ${d.sleepPalm ? 'very restful' : 'so-so'}`);
     }
-    S.thought = hungry ? 'Too hungry to sleep!' : 'What a good nap.';
-    finish();
+    d.thought = hungry ? 'Too hungry to sleep!' : 'What a good nap.';
+    finish(d);
   }
 }
 
-function doing(a, dt) {
-  S.pt += dt;
+function court(d, a) {
+  d.anim = 'court';
+  const p = a.ref;
+  if (!sim.colony.includes(p)) { finish(d); return; }
+  if (d.pt > 2.5) {
+    if (sim.colony.length + sim.eggs.length >= CAP) {
+      d.thought = 'No room on the island for another chick.';
+      finish(d); if (p.act && p.act.type === 'court') finish(p);
+      return;
+    }
+    layEgg(d, p);
+    for (const x of [d, p]) {
+      x.food = Math.max(0, x.food - 15);
+      x.mateReadyAt = sim.time + MATE_COOLDOWN;
+      reward(x, REWARD.mate);
+    }
+    learn(d, `Laid an egg with ${p.name}`); learn(p, `Laid an egg with ${d.name}`);
+    note(`${d.name} and ${p.name} laid an egg`);
+    d.thought = 'An egg! Our family grows.';
+    finish(d); if (p.act && p.act.type === 'court') finish(p);
+  }
+}
+
+function doing(d, a, dt) {
+  d.pt += dt;
   if (a.type === 'fruit') {
-    S.anim = 'eat';
+    d.anim = 'eat';
     const f = a.ref;
-    if (S.pt > 1.2 && f.parent) {
+    if (d.pt > 1.2 && f.parent) {
       eatFruit(f);
-      S.food = Math.min(100, S.food + 30);
-      if (!M.ateFruit++) learn('Fruit from the sky is delicious');
-      if (S.heard && dist(S.heard.x, S.heard.z, f.position.x, f.position.z) < 2.5) resolveHeard(true);
+      d.food = Math.min(100, d.food + 30);
+      if (!d.mem.ateFruit++) learn(d, 'Fruit from the sky is delicious');
+      if (d.heard && dist(d.heard.x, d.heard.z, f.position.x, f.position.z) < 2.5) resolveHeard(d, true);
     }
-    if (S.pt > 1.6) finish();
-  } else if (a.type === 'bush') forage(a);
-  else if (a.type === 'sleep') sleep(dt);
-  else if (a.type === 'idle') { S.anim = 'idle'; if (S.pt > a.dur) finish(); }
-  else if (a.type === 'pet') { S.anim = 'hop'; if (S.pt > 1.6) finish(); }
-  else { S.anim = a.type === 'call' ? 'hop' : 'peck'; if (S.pt > 1.6) finish(); }
+    if (d.pt > 1.6 || !f.parent) finish(d);
+  } else if (a.type === 'bush') forage(d, a);
+  else if (a.type === 'sleep') sleep(d, dt);
+  else if (a.type === 'mate') court(d, a);
+  else if (a.type === 'court') { d.anim = 'court'; if (d.pt > 4) finish(d); }
+  else if (a.type === 'idle') { d.anim = 'idle'; if (d.pt > a.dur) finish(d); }
+  else if (a.type === 'pet') { d.anim = 'hop'; if (d.pt > 1.6) finish(d); }
+  else { d.anim = a.type === 'call' ? 'hop' : 'peck'; if (d.pt > 1.6) finish(d); }
 }
 
-// Starved for too long: this dodo dies and a new one hatches. The new dodo
-// knows nothing about the island, but inherits the neural network.
-export const STARVE_LIMIT = 30;
-function die() {
-  died(sim.time);
-  const p = freeNear(...[Math.random() * 6 - 3, Math.random() * 6 - 3]);
-  Object.assign(S, { x: p.x, z: p.z, food: 70, energy: 80, act: null, heard: null, starving: 0, phase: 'go' });
-  resetMemory();
-  learn('A new dodo hatched. He inherits the brain, but not the memories.');
-  S.thought = 'Where am I?';
+function die(d, cause) {
+  lifeEnded(d, cause === 'starved' ? REWARD.death : 0);
+  if (cause === 'starved') sim.stats.starved++; else sim.stats.old++;
+  note(`${d.name} (gen ${d.gen}) ${cause === 'starved' ? 'starved' : 'died of old age'} at ${Math.round(age(d))}s`
+    + (d.children ? `, leaving ${d.children} egg${d.children > 1 ? 's' : ''}` : ''));
+  removeDodo(d);
 }
 
-// One simulation step for the dodo.
-export function updateDodo(dt) {
-  // Needs drain
-  const a = S.act;
-  const moving = a && S.phase === 'go' && a.x != null;
+// One simulation step for one dodo.
+export function updateDodo(d, dt) {
+  const g = d.genes, a = d.act;
+  const moving = a && d.phase === 'go' && a.x != null;
   const running = moving && a.run;
-  const sleeping = a && a.type === 'sleep' && S.phase === 'do';
-  S.food = Math.max(0, S.food - dt * (sleeping ? 0.22 : running ? 0.75 : 0.5));
-  if (!sleeping) S.energy = Math.max(0, S.energy - dt * ((running ? 1.3 : moving ? 0.65 : 0.25) * (S.food === 0 ? 2 : 1)));
-  if (S.energy === 0 && !sleeping) {
-    penalise(COLLAPSE_PENALTY);
-    start({ type: 'sleep', x: null, lock: true, why: 'Too tired… can\'t… walk…' });
+  const sleeping = asleep(d);
+  // Food: faster metabolism, bigger body and longer sight all burn more.
+  d.food = Math.max(0, d.food - dt * (sleeping ? 0.22 : running ? 0.75 : 0.5) * g.metabolism * g.size - dt * Math.max(0, g.sight - 5.5) * 0.03);
+  // Energy: moving costs more the faster he's built.
+  if (!sleeping) d.energy = Math.max(0, d.energy - dt * (running ? 1.3 : moving ? 0.65 : 0.25) * (moving ? g.speed ** 2 : 1) * (d.food === 0 ? 2 : 1));
+  if (d.energy === 0 && !sleeping) {
+    reward(d, REWARD.collapse);
+    start(d, { type: 'sleep', x: null, lock: true, why: 'Too tired… can\'t… walk…' });
   }
-  S.starving = S.food === 0 ? S.starving + dt : 0;
-  if (S.starving > STARVE_LIMIT) { die(); return; }
+  d.starving = d.food === 0 ? d.starving + dt : 0;
+  if (d.starving > STARVE_LIMIT * g.size) { die(d, 'starved'); return; }
+  if (age(d) > d.lifespan) { die(d, 'old'); return; }
 
-  perceive();
-  if (!S.act) think();
-  else if (!S.act.lock && sim.time - S.lastDecide > 1 && (S.phase === 'go' || S.act.type === 'idle')) think();
+  perceive(d);
+  if (!d.act) think(d);
+  else if (!d.act.lock && sim.time - d.lastDecide > 1 && (d.phase === 'go' || d.act.type === 'idle')) think(d);
 
-  const b = S.act;
+  const b = d.act;
   if (!b) return;
-  if (S.phase === 'do') { doing(b, dt); return; }
-  if (b.x == null) { S.phase = 'do'; arrive(b); return; }
-  if (b.type === 'fruit' && !b.ref.parent) { finish(); return; }
-  if (b.type === 'sleep' && S.energy < 8) { b.x = null; S.thought = 'Can\'t make it… napping here.'; return; }
-  const d = dist(b.x, b.z, S.x, S.z);
-  if (d <= b.stop) { S.phase = 'do'; S.pt = 0; arrive(b); return; }
-  // Stuck? Try the other way round, then give up on this target for a while.
-  if (!b.prog || d < b.prog.d - 0.5) b.prog = { d, t: sim.time };
-  else if (sim.time - b.prog.t > 2.5 && !b.flipped) { S.side *= -1; b.flipped = true; b.prog.t = sim.time; }
-  else if (sim.time - b.prog.t > 3) {
-    const r = b.ref || b.cell; if (r) r.avoid = sim.time + 45;
-    S.thought = 'Can\'t get there from here. I\'ll try something else.';
-    finish(); return;
+  if (d.phase === 'do') { doing(d, b, dt); return; }
+  if (b.x == null) { d.phase = 'do'; arrive(d, b); return; }
+  if (b.type === 'fruit' && !b.ref.parent) { finish(d); return; }
+  if (b.type === 'mate') { // partner moves, so follow; give up if they're no longer available
+    if (!sim.colony.includes(b.ref) || !canMate(b.ref)) { d.thought = `${b.ref.name} has other things on their mind.`; finish(d); return; }
+    b.x = b.ref.x; b.z = b.ref.z;
   }
-  stepToward(b.x, b.z, b.run ? 3.2 : 1.6, dt);
-  S.anim = b.run ? 'run' : 'walk';
-  if (sim.time - b.t0 > 30) finish();
+  if (b.type === 'sleep' && d.energy < 8) { b.x = null; d.thought = 'Can\'t make it… napping here.'; return; }
+  const dd = dist(b.x, b.z, d.x, d.z);
+  if (dd <= b.stop) { d.phase = 'do'; d.pt = 0; arrive(d, b); return; }
+  // Stuck? Try the other way round, then give up on this target for a while.
+  if (!b.prog || dd < b.prog.d - 0.5) b.prog = { d: dd, t: sim.time };
+  else if (sim.time - b.prog.t > 2.5 && !b.flipped) { d.side *= -1; b.flipped = true; b.prog.t = sim.time; }
+  else if (sim.time - b.prog.t > 3) {
+    if (b.ref) avoid(d, b.ref, 45);
+    d.thought = 'Can\'t get there from here. I\'ll try something else.';
+    finish(d); return;
+  }
+  stepToward(d, b.x, b.z, (b.run ? 3.2 : 1.6) * g.speed, dt);
+  d.anim = b.run ? 'run' : 'walk';
+  if (sim.time - b.t0 > 40) finish(d);
 }

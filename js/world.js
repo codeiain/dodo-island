@@ -2,15 +2,15 @@
 import { THREE, rand, spot, dist } from './util.js';
 import { scene, mesh } from './scene.js';
 
-export const R = 14; // island radius
+export const R = 26; // island radius
 
 // Sea and island
-export const sea = mesh(new THREE.CircleGeometry(120, 48), 0x2a9bc0, false);
+export const sea = mesh(new THREE.CircleGeometry(220, 64), 0x2a9bc0, false);
 sea.rotation.x = -Math.PI / 2; sea.position.y = -0.35;
 scene.add(sea);
-const sand = mesh(new THREE.CylinderGeometry(R + 2.2, R + 3.2, 1, 40), 0xe8cf86, false);
+const sand = mesh(new THREE.CylinderGeometry(R + 2.6, R + 3.8, 1, 64), 0xe8cf86, false);
 sand.position.y = -0.62; scene.add(sand);
-export const ground = mesh(new THREE.CylinderGeometry(R, R + 0.6, 0.6, 40, 1), 0x5fae45, false);
+export const ground = mesh(new THREE.CylinderGeometry(R, R + 0.6, 0.6, 64, 1), 0x5fae45, false);
 ground.position.y = -0.3; scene.add(ground);
 
 // ---- Landmarks ----
@@ -32,10 +32,12 @@ function freeSpot(minR, maxR, r) {
   return spot(minR, maxR);
 }
 
-// Pond
-const pond = mesh(new THREE.CircleGeometry(2.2, 24), 0x58c4e0, false);
-pond.rotation.x = -Math.PI / 2; pond.position.set(-2, 0.02, 7); scene.add(pond);
-addThing('pond', -2, 7, 2.4).name = 'the pond';
+// Ponds
+for (const [x, z, r] of [[-3, 9, 2.4], [12, -10, 3]]) {
+  const pond = mesh(new THREE.CircleGeometry(r - 0.2, 28), 0x58c4e0, false);
+  pond.rotation.x = -Math.PI / 2; pond.position.set(x, 0.02, z); scene.add(pond);
+  addThing('pond', x, z, r);
+}
 
 // Palm trees
 function palm(x, z) {
@@ -62,17 +64,18 @@ function palm(x, z) {
   g.position.set(x, 0, z); g.rotation.y = rand(0, Math.PI * 2);
   scene.add(g); addThing('palm', x, z, 0.9);
 }
-[[-7, -6], [8, -6], [-10, 3], [-2, -11], [11, -1]].forEach(([x, z]) => palm(x + rand(-1, 1), z + rand(-1, 1)));
+for (let i = 0; i < 14; i++) palm(...freeSpot(5, R - 2, 1.5));
 
-// Bushes: about half of them grow berries, which regrow over time
-for (let i = 0; i < 10; i++) {
+// Bushes: a third of them grow berries, which regrow slowly, so food is scarce
+// once the colony grows and the dodos compete for it.
+for (let i = 0; i < 30; i++) {
   const [x, z] = freeSpot(3.5, R - 1.8, 1);
   const b = new THREE.Group();
   for (let j = 0; j < 3; j++) {
     const s = mesh(new THREE.IcosahedronGeometry(rand(0.5, 0.85), 0), [0x4fa04a, 0x5cb04e, 0x449040][j]);
     s.position.set(rand(-0.4, 0.4), 0.4, rand(-0.4, 0.4)); b.add(s);
   }
-  const fruitful = i % 2 === 0;
+  const fruitful = i % 3 === 0;
   const berryMeshes = [];
   if (fruitful) for (let j = 0; j < 3; j++) {
     const a = j * 2.1 + rand(0, 0.5);
@@ -80,16 +83,16 @@ for (let i = 0; i < 10; i++) {
     berry.position.set(Math.cos(a) * 0.62, 0.75 + j * 0.12, Math.sin(a) * 0.62); b.add(berry); berryMeshes.push(berry);
   }
   b.position.set(x, 0, z); scene.add(b);
-  addThing('bush', x, z, 1, { fruitful, berries: fruitful ? 1 + (i % 3) : 0, rate: rand(18, 40), timer: 0, berryMeshes });
+  addThing('bush', x, z, 1, { fruitful, berries: fruitful ? 1 + (i % 3) : 0, rate: rand(30, 60), timer: 0, berryMeshes });
 }
-for (let i = 0; i < 7; i++) {
+for (let i = 0; i < 18; i++) {
   const [x, z] = freeSpot(4, R - 1.5, 0.8);
   const r = mesh(new THREE.DodecahedronGeometry(rand(0.4, 0.9), 0), 0x9aa3a6);
   r.position.set(x, 0.1, z); r.rotation.set(rand(0, 3), rand(0, 3), 0); r.scale.y = 0.7;
   scene.add(r); addThing('rock', x, z, 0.9);
 }
 const flowerCols = [0xffffff, 0xffd34e, 0xff7aa8, 0xe2562f];
-for (let i = 0; i < 40; i++) {
+for (let i = 0; i < 130; i++) {
   const [x, z] = spot(2, R - 0.8);
   const f = mesh(new THREE.SphereGeometry(0.12, 5, 4), flowerCols[i % 4], false);
   f.position.set(x, 0.12, z); scene.add(f);

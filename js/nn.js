@@ -40,4 +40,37 @@ export class MLP {
     this.b2 -= lr * g;
     return err * err;
   }
+
+  clone() {
+    const m = new MLP(this.nIn, this.nH);
+    m.w1.set(this.w1); m.b1.set(this.b1); m.w2.set(this.w2); m.b2 = this.b2;
+    return m;
+  }
+
+  // Child brain: each hidden neuron (its incoming weights, bias and outgoing
+  // weight) comes whole from one parent or the other.
+  static cross(a, b) {
+    const c = a.clone(), n = a.nIn;
+    for (let j = 0; j < a.nH; j++) if (Math.random() < 0.5) {
+      for (let i = 0; i < n; i++) c.w1[j * n + i] = b.w1[j * n + i];
+      c.b1[j] = b.b1[j]; c.w2[j] = b.w2[j];
+    }
+    c.b2 = (a.b2 + b.b2) / 2;
+    return c;
+  }
+
+  // Nudge a fraction `rate` of the weights by random amounts of size ~`amount`.
+  mutate(rate, amount) {
+    const m = arr => { for (let i = 0; i < arr.length; i++) if (Math.random() < rate) arr[i] += gauss() * amount; };
+    m(this.w1); m(this.b1); m(this.w2);
+    if (Math.random() < rate) this.b2 += gauss() * amount;
+    return this;
+  }
+}
+
+// Standard normal random number.
+export function gauss() {
+  let u = 0;
+  while (!u) u = Math.random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * Math.random());
 }

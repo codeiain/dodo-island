@@ -1,23 +1,28 @@
-// Shared simulation state: the clock and the dodo's body.
+// Shared simulation state: the clock, settings and the colony.
 
-// Simulated seconds since start, and how many simulation steps run per frame.
-export const sim = { time: 0, speed: 1 };
-
-// How far the dodo can see, in metres.
-export const SIGHT = 5.5;
-
-// The dodo's body and current action.
-export const S = {
-  x: 0, z: 0, dir: 0, side: 1,
-  food: 70, energy: 80,
-  act: null,        // current action chosen by the brain
-  phase: 'go',      // 'go' = walking to the action's target, 'do' = performing it
-  pt: 0,            // seconds spent in the 'do' phase
-  anim: 'idle', animT: 0,
-  thought: 'Where am I?',
-  heard: null,      // last thud position the dodo heard
-  fruit: [],        // fruit meshes dropped by the player
-  sleepRate: 0, sleepE0: 0, sleepT0: 0, sleepPalm: false,
-  lastDecide: 0,
-  starving: 0,      // seconds spent with an empty stomach; too long and he dies
+export const sim = {
+  time: 0,          // simulated seconds since start
+  speed: 1,         // simulation steps per frame
+  mode: 'mixed',    // brain mode for every dodo: 'mixed' | 'neural' | 'instinct'
+  colony: [],       // living dodos
+  eggs: [],         // eggs waiting to hatch
+  fruit: [],        // fruit dropped by the player
+  selected: null,   // the dodo the camera follows and the mind panel shows
+  stats: { born: 0, starved: 0, old: 0, maxGen: 1, newcomers: 0 },
+  history: [],      // periodic averages of living dodos' traits
+  founders: null,   // average traits of the first dodos
 };
+
+export const START_DODOS = 4;   // dodos at the start of a colony
+export const CAP = 12;          // most dodos (and eggs) the island holds
+export const MATURE = 90;       // seconds old before a dodo can mate
+export const MATE_COOLDOWN = 120;
+export const HATCH_TIME = 20;
+export const STARVE_LIMIT = 30; // seconds with an empty stomach before dying (× size)
+
+// Colony news shown in the panel, newest first.
+export const events = [];
+export function note(msg) {
+  events.unshift({ t: sim.time, msg });
+  events.length = Math.min(events.length, 6);
+}

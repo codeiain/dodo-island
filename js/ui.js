@@ -1,55 +1,110 @@
-// The "Dodo's mind" panel: status, needs, map, facts and learning log.
+// The panels: the colony (roster, evolution chart, news) and the selected dodo's mind.
 import { esc, avg } from './util.js';
-import { S } from './state.js';
+import { sim, events } from './state.js';
 import { R, things, cells, CELL } from './world.js';
-import { M, explored } from './memory.js';
-import { L, instinctShare } from './learner.js';
-import { sim } from './state.js';
+import { explored } from './memory.js';
+import { instinctShare } from './learner.js';
+import { TRAITS, norm } from './genes.js';
+import { age, averageTraits } from './colony.js';
 
 const $ = id => document.getElementById(id);
-const statusEl = $('status'), thoughtEl = $('thought');
-const foodEl = $('food'), energyEl = $('energy');
-const factsEl = $('facts'), logEl = $('log');
-const mapCv = $('map'), mx = mapCv.getContext('2d');
+const hsl = (h, l = 56) => `hsl(${Math.round(h * 360)} 28% ${l}%)`;
 
-if (innerWidth > 700) $('mind').open = true;
+if (innerWidth > 900) { $('mind').open = true; $('colonyPanel').open = true; }
 
+// ---- Colony panel ----
+let rosterKey = '';
+function renderColony() {
+  const s = sim.stats;
+  $('pop').textContent = `${sim.colony.length} dodo${sim.colony.length === 1 ? '' : 's'}, ${sim.eggs.length} egg${sim.eggs.length === 1 ? '' : 's'}. `
+    + `Generation ${s.maxGen} reached. ${s.born} hatched, ${s.starved} starved, ${s.old} died of old age`
+    + (s.newcomers ? `, ${s.newcomers} newcomer${s.newcomers > 1 ? 's' : ''}` : '') + '.';
+
+  // Rebuild the roster only when its members change, so buttons keep focus.
+  const key = sim.colony.map(d => d.id).join() + '|' + (sim.selected && sim.selected.id);
+  if (key !== rosterKey) {
+    rosterKey = key;
+    $('roster').innerHTML = sim.colony.map(d => `<button role="listitem" data-id="${d.id}" aria-pressed="${d === sim.selected}">
+      <span class="sw" style="background:${hsl(d.genes.hue)}"></span>
+      <span>${esc(d.name)}<small data-k="info"></small></span>
+      <span class="mini"><i data-k="food" style="background:#f2a43a"></i><i data-k="energy" style="background:#4aa3c7"></i></span></button>`).join('');
+  }
+  for (const btn of $('roster').children) {
+    const d = sim.colony.find(x => x.id === +btn.dataset.id);
+    if (!d) continue;
+    btn.querySelector('[data-k=info]').textContent = `gen ${d.gen} · ${Math.round(age(d))}s` + (d.children ? ` · ${d.children} egg${d.children > 1 ? 's' : ''}` : '');
+    btn.querySelector('[data-k=food]').style.width = d.food + '%';
+    btn.querySelector('[data-k=energy]').style.width = d.energy + '%';
+  }
+
+  const now = averageTraits(sim.colony), f = sim.founders || now;
+  $('traits').innerHTML = Object.entries(TRAITS).map(([k, t]) =>
+    `<li style="color:${COLORS[k]}"><b>${t.label} ${now[k] == null ? '–' : now[k].toFixed(2)}</b> <span style="color:#16323a">(founders ${f[k].toFixed(2)}): ${t.help}</span></li>`).join('');
+  $('news').innerHTML = events.map(e => `<li>${Math.round(e.t)}s: ${esc(e.msg)}</li>`).join('') || '<li>Nothing yet</li>';
+  drawEvolution();
+}
+
+// Line chart of each trait's living average over time, 0 = trait minimum, 1 = maximum.
+const COLORS = { speed: '#e2562f', sight: '#2f86ad', metabolism: '#c27a12', size: '#6b4fc0' };
+const ex = $('evo').getContext('2d');
+function drawEvolution() {
+  const W = 560, H = 260, P = { l: 10, r: 110, t: 14, b: 26 }, h = sim.history;
+  ex.clearRect(0, 0, W, H);
+  ex.font = '500 20px Fredoka, sans-serif'; ex.textBaseline = 'middle';
+  if (h.length < 2) { ex.fillStyle = '#16323a'; ex.fillText('Trait averages appear here over time', P.l + 6, H / 2); return; }
+  const t0 = h[0].t, t1 = h[h.length - 1].t;
+  const X = t => P.l + (t - t0) / Math.max(1, t1 - t0) * (W - P.l - P.r), Y = v => P.t + (1 - v) * (H - P.t - P.b);
+  ex.strokeStyle = 'rgba(22,50,58,.15)'; ex.lineWidth = 1;
+  for (const v of [0, 0.5, 1]) { ex.beginPath(); ex.moveTo(P.l, Y(v)); ex.lineTo(W - P.r, Y(v)); ex.stroke(); }
+  const ends = [];
+  for (const k of Object.keys(TRAITS)) {
+    ex.strokeStyle = COLORS[k]; ex.lineWidth = 3; ex.beginPath();
+    h.forEach((p, i) => { if (p[k] == null) return; const x = X(p.t), y = Y(norm(k, p[k])); i ? ex.lineTo(x, y) : ex.moveTo(x, y); });
+    ex.stroke();
+    const last = h[h.length - 1][k];
+    if (last != null) ends.push({ k, y: Y(norm(k, last)) });
+  }
+  // Labels at the line ends, nudged apart so they don't overlap.
+  ends.sort((a, b) => a.y - b.y);
+  for (let i = 1; i < ends.length; i++) ends[i].y = Math.max(ends[i].y, ends[i - 1].y + 22);
+  for (const e of ends) { ex.fillStyle = COLORS[e.k]; ex.fillText(TRAITS[e.k].label, W - P.r + 8, Math.min(H - P.b, e.y)); }
+  ex.fillStyle = '#16323a'; ex.fillText(`${Math.round(t0)}s`, P.l, H - 12);
+  ex.textAlign = 'right'; ex.fillText(`${Math.round(t1)}s`, W - P.r, H - 12); ex.textAlign = 'left';
+}
+
+// ---- Selected dodo's mind ----
 const doingText = { fruit: 'going for fruit', heard: 'investigating a noise', bush: 'foraging', explore: 'exploring', wander: 'wandering',
-  sleep: 'getting ready for a nap', idle: 'looking around', call: 'coming to you', pet: 'enjoying a pat' };
-const atText = { fruit: 'eating fruit', bush: 'checking a bush', sleep: 'napping', explore: 'sniffing around', wander: 'pecking at seeds' };
+  sleep: 'getting ready for a nap', idle: 'looking around', call: 'coming to you', pet: 'enjoying a pat', mate: 'looking for love', court: 'courting' };
+const atText = { fruit: 'eating fruit', bush: 'checking a bush', sleep: 'napping', explore: 'sniffing around', wander: 'pecking at seeds', mate: 'courting' };
+const modeText = { mixed: 'Mixed', neural: 'Network only', instinct: 'Instinct only' };
 
-export function renderPanel() {
-  const a = S.act;
-  statusEl.innerHTML = 'Dodo is <b>' + (!a ? 'thinking' : S.phase === 'do' && atText[a.type] ? atText[a.type] : doingText[a.type]) + '</b>'
-    + (S.starving ? ' · starving!' : S.food < 25 ? ' · hungry' : '') + (S.energy < 25 ? ' · tired' : '');
-  thoughtEl.textContent = S.thought;
-  foodEl.style.width = S.food + '%'; energyEl.style.width = S.energy + '%';
-  const ks = [...M.known.values()];
+function renderMind(d) {
+  if (!d) { $('mindTitle').textContent = 'No dodos left'; return; }
+  const m = d.mem, a = d.act, g = d.genes;
+  $('mindTitle').textContent = d.name + "'s mind";
+  $('genes').textContent = `Generation ${d.gen}, ${d.parents ? 'child of ' + d.parents.join(' & ') : 'a founder'}. `
+    + Object.entries(TRAITS).map(([k, t]) => `${t.label} ${g[k].toFixed(2)}`).join(', ') + '.';
+  $('status').innerHTML = esc(d.name) + ' is <b>' + (!a ? 'thinking' : d.phase === 'do' && atText[a.type] ? atText[a.type] : doingText[a.type]) + '</b>'
+    + (d.starving ? ' · starving!' : d.food < 25 ? ' · hungry' : '') + (d.energy < 25 ? ' · tired' : '');
+  $('thought').textContent = d.thought;
+  $('food').style.width = d.food + '%'; $('energy').style.width = d.energy + '%';
+  const ks = [...m.known.values()];
   const bushes = ks.filter(k => k.t.kind === 'bush');
-  const palmQ = avg(M.naps.filter(n => n.palm).map(n => n.q)), openQ = avg(M.naps.filter(n => !n.palm).map(n => n.q));
+  const palmQ = avg(m.naps.filter(n => n.palm).map(n => n.q)), openQ = avg(m.naps.filter(n => !n.palm).map(n => n.q));
   const facts = [
-    `Explored ${Math.round(explored() * 100)}% of the island`,
+    `Explored ${Math.round(explored(d) * 100)}% of the island`,
     `Knows ${ks.length} of ${things.length} landmarks`,
     `Berry bushes found: ${bushes.filter(k => k.fruitful).length} (checked ${bushes.filter(k => k.visits).length} of ${bushes.length} bushes seen)`,
     palmQ && openQ ? `Palm-shade naps are ${(palmQ / openQ).toFixed(1)}× more restful`
-      : M.naps.length ? `Has napped ${M.naps.length} time${M.naps.length > 1 ? 's' : ''}, still comparing spots` : 'Hasn\'t found a good nap spot yet',
-    `“Thud from the sky = fruit”: ${Math.round(M.trust * 100)}% sure`,
+      : m.naps.length ? `Has napped ${m.naps.length} time${m.naps.length > 1 ? 's' : ''}, still comparing spots` : 'Hasn\'t found a good nap spot yet',
+    `“Thud from the sky = fruit”: ${Math.round(m.trust * 100)}% sure`,
   ];
-  factsEl.innerHTML = facts.map(f => '<li>' + esc(f) + '</li>').join('');
-  logEl.innerHTML = M.log.map(l => '<li>' + esc(l) + '</li>').join('') || '<li>Nothing yet</li>';
-  renderBrain();
-  drawMap();
-}
+  $('facts').innerHTML = facts.map(f => '<li>' + esc(f) + '</li>').join('');
+  $('log').innerHTML = m.log.map(l => '<li>' + esc(l) + '</li>').join('') || '<li>Nothing yet</li>';
 
-const modeText = { mixed: 'Mixed', neural: 'Network only', instinct: 'Instinct only' };
-function renderBrain() {
-  const share = Math.round(instinctShare() * 100);
-  const age = Math.round(sim.time - L.lifeStart);
-  $('brain').textContent = `Dodo #${L.lives}, alive ${age}s`
-    + (L.deaths ? ` (longest life ${Math.round(Math.max(L.bestLife, age))}s, ${L.deaths} starved)` : ', none have starved yet') + '. '
-    + `${modeText[L.mode]}: follows instinct ${share}%, network ${100 - share}%. `
-    + `${L.decisions} decisions, ${L.byNet} by the network. Avg reward ${L.avgReward >= 0 ? '+' : ''}${L.avgReward.toFixed(2)}, error ${L.avgLoss.toFixed(3)}.`;
-  // Last decision's options ranked by the network's value; bar shows value relative to the best.
+  const L = d.L, share = Math.round(instinctShare(d) * 100);
+  $('brain').textContent = `${modeText[sim.mode]}: follows instinct ${share}%, network ${100 - share}%. `
+    + `${L.decisions} decisions this life, ${L.byNet} by the network. Avg reward ${L.avgReward >= 0 ? '+' : ''}${L.avgReward.toFixed(2)}, error ${L.avgLoss.toFixed(3)}.`;
   const top = L.lastOpts.slice(0, 5), qs = top.map(o => o.q);
   const lo = Math.min(...qs, 0), hi = Math.max(...qs, lo + 1e-6);
   $('weigh').innerHTML = top.map(o => {
@@ -57,32 +112,46 @@ function renderBrain() {
     const name = o.picked ? `<b>${esc(o.label)}</b>` : esc(o.label);
     return `<li><span>${name}</span><span class="meter"><i style="width:${w}%"></i></span><span>${o.q.toFixed(2)}</span></li>`;
   }).join('') || '<li>No decisions yet</li>';
+  drawMap(d);
 }
 
-function drawMap() {
-  const W = 300, sc = W / ((R + 2) * 2), P = (x, z) => [W / 2 + x * sc, W / 2 + z * sc];
+const mx = $('map').getContext('2d');
+function drawMap(d) {
+  const W = 300, sc = W / ((R + 2) * 2), P = (x, z) => [W / 2 + x * sc, W / 2 + z * sc], m = d.mem;
   mx.clearRect(0, 0, W, W);
   mx.fillStyle = '#2a9bc0'; mx.fillRect(0, 0, W, W);
   mx.fillStyle = '#e8cf86'; mx.beginPath(); mx.arc(W / 2, W / 2, (R + 1.5) * sc, 0, 7); mx.fill();
   mx.fillStyle = '#5fae45'; mx.beginPath(); mx.arc(W / 2, W / 2, R * sc, 0, 7); mx.fill();
-  // Fog over cells he hasn't seen
+  // Fog over cells this dodo hasn't seen
   mx.fillStyle = 'rgba(30,40,50,.78)';
-  for (const c of cells) if (!M.seen.has(c.k)) { const [px, pz] = P(c.x - CELL / 2, c.z - CELL / 2); mx.fillRect(px - .5, pz - .5, CELL * sc + 1, CELL * sc + 1); }
-  for (const k of M.known.values()) {
+  for (const c of cells) if (!m.seen.has(c.k)) { const [px, pz] = P(c.x - CELL / 2, c.z - CELL / 2); mx.fillRect(px - .5, pz - .5, CELL * sc + 1, CELL * sc + 1); }
+  for (const k of m.known.values()) {
     const t = k.t, [px, pz] = P(t.x, t.z);
     mx.beginPath();
-    if (t.kind === 'pond') { mx.fillStyle = '#58c4e0'; mx.arc(px, pz, 2.2 * sc, 0, 7); }
-    else if (t.kind === 'palm') { mx.fillStyle = '#2f6b2a'; mx.arc(px, pz, 7, 0, 7); }
-    else if (t.kind === 'rock') { mx.fillStyle = '#9aa3a6'; mx.arc(px, pz, 5, 0, 7); }
-    else { mx.fillStyle = k.fruitful ? '#d2234a' : k.visits ? '#3c7a36' : '#8fd18a'; mx.arc(px, pz, 7, 0, 7); }
+    if (t.kind === 'pond') { mx.fillStyle = '#58c4e0'; mx.arc(px, pz, (t.r - 0.2) * sc, 0, 7); }
+    else if (t.kind === 'palm') { mx.fillStyle = '#2f6b2a'; mx.arc(px, pz, 4, 0, 7); }
+    else if (t.kind === 'rock') { mx.fillStyle = '#9aa3a6'; mx.arc(px, pz, 3, 0, 7); }
+    else { mx.fillStyle = k.fruitful ? '#d2234a' : k.visits ? '#3c7a36' : '#8fd18a'; mx.arc(px, pz, 4, 0, 7); }
     mx.fill();
   }
-  mx.font = '600 20px Fredoka, sans-serif'; mx.textAlign = 'center'; mx.textBaseline = 'middle';
-  for (const n of M.naps) { const [px, pz] = P(n.x, n.z); mx.fillStyle = '#fff'; mx.fillText('z', px, pz); }
-  if (S.heard) { const [px, pz] = P(S.heard.x, S.heard.z); mx.fillStyle = '#ffd34e'; mx.fillText('?', px, pz); }
-  const [dx, dz] = P(S.x, S.z);
-  mx.save(); mx.translate(dx, dz); mx.rotate(-S.dir);
-  mx.fillStyle = '#fff'; mx.strokeStyle = '#16323a'; mx.lineWidth = 3;
-  mx.beginPath(); mx.moveTo(0, 12); mx.lineTo(8, -8); mx.lineTo(-8, -8); mx.closePath(); mx.fill(); mx.stroke();
+  mx.font = '600 14px Fredoka, sans-serif'; mx.textAlign = 'center'; mx.textBaseline = 'middle';
+  for (const n of m.naps) { const [px, pz] = P(n.x, n.z); mx.fillStyle = '#fff'; mx.fillText('z', px, pz); }
+  if (d.heard) { const [px, pz] = P(d.heard.x, d.heard.z); mx.fillStyle = '#ffd34e'; mx.fillText('?', px, pz); }
+  for (const e of sim.eggs) { const [px, pz] = P(e.x, e.z); mx.fillStyle = '#f6f0e0'; mx.beginPath(); mx.ellipse(px, pz, 3, 4, 0, 0, 7); mx.fill(); }
+  // Other dodos as coloured dots, this one as an arrow
+  for (const o of sim.colony) if (o !== d) {
+    const [px, pz] = P(o.x, o.z);
+    mx.fillStyle = hsl(o.genes.hue); mx.strokeStyle = '#fff'; mx.lineWidth = 1.5;
+    mx.beginPath(); mx.arc(px, pz, 4, 0, 7); mx.fill(); mx.stroke();
+  }
+  const [dx, dz] = P(d.x, d.z);
+  mx.save(); mx.translate(dx, dz); mx.rotate(-d.dir);
+  mx.fillStyle = hsl(d.genes.hue, 70); mx.strokeStyle = '#16323a'; mx.lineWidth = 2;
+  mx.beginPath(); mx.moveTo(0, 8); mx.lineTo(6, -6); mx.lineTo(-6, -6); mx.closePath(); mx.fill(); mx.stroke();
   mx.restore();
+}
+
+export function renderPanel() {
+  renderColony();
+  renderMind(sim.selected);
 }

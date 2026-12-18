@@ -1,36 +1,39 @@
-// What the dodo knows and has learned, and how he perceives the world.
+// What each dodo knows and has learned in its own life, and how it perceives the world.
+// Memories are not inherited: every chick starts out knowing nothing about the island.
 import { dist } from './util.js';
-import { S, SIGHT } from './state.js';
+import { sim } from './state.js';
 import { things, cells } from './world.js';
 
-// M is mutated in place (never reassigned) so every module keeps the same reference.
-export const M = {};
-export function resetMemory() {
-  Object.assign(M, {
-    known: new Map(), // thing id -> { t, v, visits, fruitful, left, last, rate, avoid }
+export function newMemory() {
+  return {
+    known: new Map(), // thing id -> { t, v, visits, fruitful, left, last, rate }
     seen: new Set(),  // exploration cell keys
     naps: [],         // { x, z, palm, q } where q = energy gained per second
     trust: 0.15,      // belief that a thud from the sky means fruit
     log: [],          // latest things learned, newest first
     ateFruit: 0,
-  });
+    avoid: new Map(), // target object -> time until which it's given up on
+  };
 }
-resetMemory();
 
-export const explored = () => M.seen.size / cells.length;
+export const explored = d => d.mem.seen.size / cells.length;
+export const avoided = (d, o) => (d.mem.avoid.get(o) || 0) > sim.time;
+export const avoid = (d, o, secs) => d.mem.avoid.set(o, sim.time + secs);
 
-export function learn(msg) {
-  if (M.log.includes(msg)) return;
-  M.log.unshift(msg);
-  M.log.length = Math.min(M.log.length, 5);
+export function learn(d, msg) {
+  const log = d.mem.log;
+  if (log.includes(msg)) return;
+  log.unshift(msg);
+  log.length = Math.min(log.length, 5);
 }
 
 // Mark nearby cells, landmarks and fruit as known.
-export function perceive() {
-  for (const c of cells) if (!M.seen.has(c.k) && dist(c.x, c.z, S.x, S.z) < SIGHT) M.seen.add(c.k);
-  for (const t of things) if (!M.known.has(t.id) && dist(t.x, t.z, S.x, S.z) < SIGHT + t.r) {
-    M.known.set(t.id, { t, v: 1, visits: 0, fruitful: false, left: 0, last: 0, rate: 40 });
-    learn('Found ' + t.name);
+export function perceive(d) {
+  const m = d.mem, s = d.genes.sight;
+  for (const c of cells) if (!m.seen.has(c.k) && Math.abs(c.x - d.x) < s && Math.abs(c.z - d.z) < s && dist(c.x, c.z, d.x, d.z) < s) m.seen.add(c.k);
+  for (const t of things) if (!m.known.has(t.id) && dist(t.x, t.z, d.x, d.z) < s + t.r) {
+    m.known.set(t.id, { t, v: 1, visits: 0, fruitful: false, left: 0, last: 0, rate: 40 });
+    learn(d, 'Found ' + t.name);
   }
-  for (const f of S.fruit) if (f.userData.landed && !f.userData.seen && dist(f.position.x, f.position.z, S.x, S.z) < SIGHT) f.userData.seen = true;
+  for (const f of sim.fruit) if (f.userData.landed && dist(f.position.x, f.position.z, d.x, d.z) < s) f.userData.seenBy.add(d.id);
 }

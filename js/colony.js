@@ -16,7 +16,7 @@ const nextName = () => NAMES[named % NAMES.length] + (named++ >= NAMES.length ? 
 export const age = d => sim.time - d.born;
 export const grown = d => Math.min(1, age(d) / MATURE);
 
-export function createDodo(genes, x, z, gen = 1, parents = null, exp = 0) {
+export function createDodo(genes, x, z, gen = 1, parents = null) {
   const d = {
     id: nextId++, name: nextName(), gen, parents, genes, born: sim.time, lifespan: rand(540, 780), children: 0,
     x, z, dir: rand(0, 6.28), side: 1,
@@ -30,7 +30,7 @@ export function createDodo(genes, x, z, gen = 1, parents = null, exp = 0) {
     sleepRate: 0, sleepE0: 0, sleepT0: 0, sleepPalm: false,
     lastDecide: 0, starving: 0, mateReadyAt: 0,
     mem: newMemory(),
-    L: newLearner(genes.brain, exp),
+    L: newLearner(genes.brain),
     model: buildModel(genes),
   };
   sim.colony.push(d);
@@ -41,7 +41,7 @@ export function createDodo(genes, x, z, gen = 1, parents = null, exp = 0) {
 
 // Grown up, well fed, rested, not recently a parent, and there's room on the island.
 export function canMate(d) {
-  return age(d) >= MATURE && d.food > 55 && d.energy > 45 && sim.time >= d.mateReadyAt
+  return age(d) >= MATURE && d.food > 45 && d.energy > 35 && sim.time >= d.mateReadyAt
     && sim.colony.length + sim.eggs.length < CAP && !(d.act && d.act.type === 'sleep' && d.phase === 'do');
 }
 
@@ -62,8 +62,7 @@ export function layEgg(a, b) {
   const shell = mesh(new THREE.SphereGeometry(0.28, 10, 8), 0xf6f0e0);
   shell.scale.y = 1.3; shell.position.y = 0.34; g.add(shell);
   g.position.set(p.x, 0, p.z); scene.add(g);
-  const exp = (a.L.exp + a.L.decisions + b.L.exp + b.L.decisions) / 2;
-  sim.eggs.push({ x: p.x, z: p.z, mesh: g, shell, hatchAt: sim.time + HATCH_TIME, genes, gen: Math.max(a.gen, b.gen) + 1, parents: [a.name, b.name], exp });
+  sim.eggs.push({ x: p.x, z: p.z, mesh: g, shell, hatchAt: sim.time + HATCH_TIME, genes, gen: Math.max(a.gen, b.gen) + 1, parents: [a.name, b.name] });
   a.children++; b.children++;
 }
 
@@ -74,7 +73,7 @@ export function updateEggs() {
     if (left > 0) continue;
     scene.remove(e.mesh);
     sim.eggs = sim.eggs.filter(x => x !== e);
-    const d = createDodo(e.genes, e.x, e.z, e.gen, e.parents, e.exp);
+    const d = createDodo(e.genes, e.x, e.z, e.gen, e.parents);
     d.food = 60; d.energy = 70;
     learn(d, `Hatched! Parents: ${e.parents.join(' & ')}`);
     sim.stats.born++;
@@ -108,7 +107,7 @@ export function newcomers() {
     const g = randomGenes();
     if (sim.lastBrain) g.brain = sim.lastBrain.clone().mutate(0.1, 0.05);
     const p = freeNear(...spot(2, 8));
-    const d = createDodo(g, p.x, p.z, sim.stats.maxGen, null, sim.lastBrain ? 300 : 0);
+    const d = createDodo(g, p.x, p.z, sim.stats.maxGen, null);
     learn(d, 'Washed ashore on a strange island');
     sim.stats.newcomers++;
   }

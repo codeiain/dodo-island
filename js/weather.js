@@ -1,0 +1,107 @@
+// Weather: what it does to the dodos, and how it looks.
+//
+// Each kind changes survival in its own way, so it favours different genes:
+//   rain       berries regrow faster, but he sees less and the mud tires him
+//   storm      he sees much less, moving is exhausting, napping in the open barely works
+//   heatwave   moving and even standing in the sun drain energy; berries regrow slowly
+//   cold snap  keeping warm burns food (big dodos cope better); berries stop growing
+// Shelter under a palm (within 2.7 m) softens storm, rain and heat, and a little cold.
+import { THREE, dist } from './util.js';
+import { scene } from './scene.js';
+import { things } from './world.js';
+import { sim, note } from './state.js';
+
+export const KINDS = {
+  sunny: { label: 'Sunny', sky: 0x8fd3e8, sun: 0.6, hemi: 0.55, regrow: 1 },
+  rain:  { label: 'Rain', sky: 0x7f97a3, sun: 0.25, hemi: 0.5, regrow: 1.6 },
+  storm: { label: 'Storm', sky: 0x4a5a66, sun: 0.1, hemi: 0.42, regrow: 1 },
+  heat:  { label: 'Heatwave', sky: 0xf2c58a, sun: 0.95, hemi: 0.6, regrow: 0.7 },
+  cold:  { label: 'Cold snap', sky: 0xc9dce6, sun: 0.4, hemi: 0.6, regrow: 0.4 },
+};
+export const ORDER = Object.keys(KINDS);
+
+export const weather = { kind: 'sunny', auto: false, nextChange: 0 };
+
+export function setWeather(kind) {
+  if (kind === weather.kind) return;
+  weather.kind = kind;
+  note(`The weather turns: ${KINDS[kind].label.toLowerCase()}`);
+}
+
+// Called each simulation step. Auto mode picks new weather every 1–3 minutes.
+export function updateWeather(dt) {
+  if (weather.auto && sim.time >= weather.nextChange) {
+    weather.nextChange = sim.time + 60 + Math.random() * 120;
+    const others = ORDER.filter(k => k !== weather.kind);
+    // Bad weather usually clears to sun; otherwise something else.
+    setWeather(weather.kind !== 'sunny' && Math.random() < 0.6 ? 'sunny' : others[(Math.random() * others.length) | 0]);
+  }
+  // Storms knock berries off the bushes now and then.
+  if (weather.kind === 'storm') for (const t of things) if (t.fruitful && t.berries > 0 && Math.random() < dt * 0.01) t.berries--;
+}
+
+export const sheltered = d => things.some(t => t.kind === 'palm' && dist(t.x, t.z, d.x, d.z) < 2.7);
+
+// Multipliers for one dodo right now.
+//   food   hunger rate     move   energy cost of moving
+//   still  energy cost of standing about    nap   how fast sleep restores energy
+//   sight  how far he sees
+export function effects(d) {
+  const s = sheltered(d), k = weather.kind;
+  if (k === 'rain') return { food: 1, move: 1.15, still: 1, nap: s ? 1 : 0.6, sight: 0.75 };
+  if (k === 'storm') return { food: s ? 1 : 1.2, move: 1.4, still: s ? 1 : 1.4, nap: s ? 1 : 0.4, sight: 0.5 };
+  if (k === 'heat') return { food: 0.9, move: 1.4, still: s ? 0.8 : 1.5, nap: s ? 1.1 : 0.7, sight: 1 };
+  if (k === 'cold') {
+    const chill = Math.max(1.05, 1.4 - (d.genes.size - 1) * 1.5); // bigger bodies keep warm
+    return { food: s ? chill * 0.85 : chill, move: 1, still: 1, nap: 0.9, sight: 1 };
+  }
+  return { food: 1, move: 1, still: 1, nap: 1, sight: 1 };
+}
+
+// ---- Looks ----
+const hemi = scene.children.find(o => o.isHemisphereLight);
+const sun = scene.children.find(o => o.isDirectionalLight);
+const skyColor = new THREE.Color(KINDS.sunny.sky), target = new THREE.Color();
+
+// Falling rain or snow: points in a box around the camera's focus.
+const N = 2500, BOX = 40, H = 22;
+const pos = new Float32Array(N * 3);
+for (let i = 0; i < N; i++) { pos[i * 3] = (Math.random() - 0.5) * BOX; pos[i * 3 + 1] = Math.random() * H; pos[i * 3 + 2] = (Math.random() - 0.5) * BOX; }
+const geo = new THREE.BufferGeometry();
+geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+const dropMat = new THREE.PointsMaterial({ color: 0xcfe3ee, size: 0.12, transparent: true, opacity: 0.75, depthWrite: false });
+const drops = new THREE.Points(geo, dropMat);
+drops.frustumCulled = false; drops.visible = false;
+scene.add(drops);
+
+let flash = 0;
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// Called each frame with real seconds and the point the camera looks at.
+export function drawWeather(dt, fx, fz) {
+  const k = KINDS[weather.kind], blend = Math.min(1, dt * 1.5);
+  target.setHex(k.sky); skyColor.lerp(target, blend);
+  scene.background.copy(skyColor); scene.fog.color.copy(skyColor);
+  sun.intensity += (k.sun - sun.intensity) * blend;
+  hemi.intensity += (k.hemi - hemi.intensity) * blend;
+  if (weather.kind === 'storm' && !reduceMotion && Math.random() < dt * 0.15) flash = 1; // lightning
+  if (flash > 0) { hemi.intensity += flash * 1.4; flash = Math.max(0, flash - dt * 5); }
+
+  const wet = weather.kind === 'rain' || weather.kind === 'storm', snow = weather.kind === 'cold';
+  drops.visible = wet || snow;
+  if (!drops.visible) return;
+  dropMat.color.setHex(snow ? 0xffffff : 0xcfe3ee);
+  dropMat.size = snow ? 0.16 : 0.06;
+  const fall = snow ? 2 : weather.kind === 'storm' ? 26 : 16, drift = weather.kind === 'storm' ? 6 : snow ? 0.6 : 1;
+  const shown = weather.kind === 'rain' ? N * 0.6 : N;
+  geo.setDrawRange(0, shown);
+  for (let i = 0; i < shown; i++) {
+    let y = pos[i * 3 + 1] - fall * dt;
+    pos[i * 3] += drift * dt;
+    if (y < 0) { y += H; pos[i * 3] = (Math.random() - 0.5) * BOX; }
+    if (pos[i * 3] > BOX / 2) pos[i * 3] -= BOX;
+    pos[i * 3 + 1] = y;
+  }
+  geo.attributes.position.needsUpdate = true;
+  drops.position.set(fx, 0, fz);
+}

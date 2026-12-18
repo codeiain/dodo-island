@@ -7,11 +7,12 @@ import { learn, perceive, avoid } from './memory.js';
 import { choose } from './brain.js';
 import { record, reward, lifeEnded, REWARD } from './learner.js';
 import { eatFruit } from './fruit.js';
+import { effects } from './weather.js';
 import { canMate, layEgg, removeDodo, age } from './colony.js';
 
 export function start(d, o) {
   d.act = o; o.t0 = sim.time; d.phase = 'go'; d.pt = 0; d.side = Math.random() < 0.5 ? 1 : -1;
-  d.thought = o.by === 'net' ? o.why + ' (learned)' : o.why;
+  d.thought = o.random ? o.why + ' (trying something new)' : o.why;
 }
 function finish(d) { d.act = null; }
 
@@ -104,7 +105,7 @@ function forage(d, a) {
   }
   if (t.berries > 0 && d.food < 92) {
     d.anim = 'eat';
-    if (d.pt - a.next > 0.8) { t.berries--; d.food = Math.min(100, d.food + 18); a.next = d.pt; a.ate++; }
+    if (d.pt - a.next > 0.8) { t.berries--; d.food = Math.min(100, d.food + 18); a.next = d.pt; a.ate++; reward(d, REWARD.bite); }
   } else if (d.pt - a.next > 0.4) {
     k.left = t.berries; k.last = sim.time;
     if (a.ate) d.thought = `Ate ${a.ate} berr${a.ate > 1 ? 'ies' : 'y'}. Yum.`;
@@ -114,7 +115,7 @@ function forage(d, a) {
 
 function sleep(d, dt) {
   d.anim = 'sleep';
-  d.energy = Math.min(100, d.energy + d.sleepRate * dt);
+  d.energy = Math.min(100, d.energy + d.sleepRate * effects(d).nap * dt);
   const hungry = d.food < 6;
   if (d.energy >= 98 || hungry) {
     const dur = sim.time - d.sleepT0;
@@ -158,6 +159,7 @@ function doing(d, a, dt) {
     if (d.pt > 1.2 && f.parent) {
       eatFruit(f);
       d.food = Math.min(100, d.food + 30);
+      reward(d, REWARD.bite);
       if (!d.mem.ateFruit++) learn(d, 'Fruit from the sky is delicious');
       if (d.heard && dist(d.heard.x, d.heard.z, f.position.x, f.position.z) < 2.5) resolveHeard(d, true);
     }
@@ -167,6 +169,7 @@ function doing(d, a, dt) {
   else if (a.type === 'mate') court(d, a);
   else if (a.type === 'court') { d.anim = 'court'; if (d.pt > 4) finish(d); }
   else if (a.type === 'idle') { d.anim = 'idle'; if (d.pt > a.dur) finish(d); }
+  else if (a.type === 'shelter') { d.anim = 'idle'; if (d.pt > a.dur) finish(d); }
   else if (a.type === 'pet') { d.anim = 'hop'; if (d.pt > 1.6) finish(d); }
   else { d.anim = a.type === 'call' ? 'hop' : 'peck'; if (d.pt > 1.6) finish(d); }
 }
@@ -181,25 +184,27 @@ function die(d, cause) {
 
 // One simulation step for one dodo.
 export function updateDodo(d, dt) {
-  const g = d.genes, a = d.act;
+  const g = d.genes, a = d.act, w = effects(d);
   const moving = a && d.phase === 'go' && a.x != null;
   const running = moving && a.run;
   const sleeping = asleep(d);
   // Food: faster metabolism, bigger body and longer sight all burn more.
-  d.food = Math.max(0, d.food - dt * (sleeping ? 0.22 : running ? 0.75 : 0.5) * g.metabolism * g.size - dt * Math.max(0, g.sight - 5.5) * 0.03);
+  // Weather multiplies both (see weather.js).
+  d.food = Math.max(0, d.food - dt * w.food * ((sleeping ? 0.22 : running ? 0.75 : 0.5) * g.metabolism * g.size + Math.max(0, g.sight - 5.5) * 0.03));
   // Energy: moving costs more the faster he's built.
-  if (!sleeping) d.energy = Math.max(0, d.energy - dt * (running ? 1.3 : moving ? 0.65 : 0.25) * (moving ? g.speed ** 2 : 1) * (d.food === 0 ? 2 : 1));
+  if (!sleeping) d.energy = Math.max(0, d.energy - dt * (running ? 1.3 : moving ? 0.65 : 0.25)
+    * (moving ? g.speed ** 2 * w.move : w.still) * (d.food === 0 ? 2 : 1));
   if (d.energy === 0 && !sleeping) {
     reward(d, REWARD.collapse);
     start(d, { type: 'sleep', x: null, lock: true, why: 'Too tired… can\'t… walk…' });
   }
+  if (d.food < 15) reward(d, -REWARD.hungerPain * dt);
   d.starving = d.food === 0 ? d.starving + dt : 0;
   if (d.starving > STARVE_LIMIT * g.size) { die(d, 'starved'); return; }
   if (age(d) > d.lifespan) { die(d, 'old'); return; }
 
   perceive(d);
   if (!d.act) think(d);
-  else if (!d.act.lock && sim.time - d.lastDecide > 1 && (d.phase === 'go' || d.act.type === 'idle')) think(d);
 
   const b = d.act;
   if (!b) return;

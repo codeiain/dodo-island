@@ -119,9 +119,10 @@ export function freeNear(x, z) {
 }
 
 // ---- World simulation: berries regrow ----
-export function updateWorld(dt) {
+// `regrow` speeds up or slows down regrowth (weather).
+export function updateWorld(dt, regrow = 1) {
   for (const t of things) if (t.fruitful && t.berries < 3) {
-    t.timer += dt;
+    t.timer += dt * regrow;
     if (t.timer > t.rate) { t.berries++; t.timer = 0; }
   }
   for (const t of things) if (t.berryMeshes) t.berryMeshes.forEach((m, i) => m.visible = i < t.berries);

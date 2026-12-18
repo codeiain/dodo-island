@@ -3,6 +3,7 @@
 import { dist } from './util.js';
 import { sim } from './state.js';
 import { things, cells } from './world.js';
+import { effects } from './weather.js';
 
 export function newMemory() {
   return {
@@ -29,7 +30,7 @@ export function learn(d, msg) {
 
 // Mark nearby cells, landmarks and fruit as known.
 export function perceive(d) {
-  const m = d.mem, s = d.genes.sight;
+  const m = d.mem, s = d.genes.sight * effects(d).sight; // rain and storms cut visibility
   for (const c of cells) if (!m.seen.has(c.k) && Math.abs(c.x - d.x) < s && Math.abs(c.z - d.z) < s && dist(c.x, c.z, d.x, d.z) < s) m.seen.add(c.k);
   for (const t of things) if (!m.known.has(t.id) && dist(t.x, t.z, d.x, d.z) < s + t.r) {
     m.known.set(t.id, { t, v: 1, visits: 0, fruitful: false, left: 0, last: 0, rate: 40 });

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Dodo island</title>
-<meta name="claude:search" content="A 3D virtual island with a colony of dodos that evolve: each has genes (speed, sight, metabolism, size, colour and a neural network brain), and well-fed adults mate and lay eggs whose chicks inherit a mutated mix of their parents. Each dodo gets hungry and tired, explores, remembers which bushes grow berries and how fast they regrow, and learns where naps are most restful. A small neural network learns, by trial and reward, which action to choose, gradually taking over from its instincts. A mind panel shows its thoughts, a map of what it has discovered and what it has learned. Tap the ground to drop fruit, drag to orbit; a low-poly virtual pet and artificial life sandbox.">
+<meta name="claude:search" content="A 3D virtual island with a colony of dodos that evolve: each has genes (speed, sight, metabolism, size, colour and a neural network brain), and well-fed adults mate and lay eggs whose chicks inherit a mutated mix of their parents. You control the weather (sun, rain, storm, heatwave, cold snap), and the dodos learn to react to it. Each dodo gets hungry and tired, explores, remembers which bushes grow berries and how fast they regrow, and learns where naps are most restful. Every choice comes from its own small neural network, which learns by trial and reward. A mind panel shows its thoughts, a map of what it has discovered and what it has learned. Tap the ground to drop fruit, drag to orbit; a low-poly virtual pet and artificial life sandbox.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/style.css">
@@ -44,10 +44,10 @@
   </details>
 </header>
 <footer>
-  <span class="hint">Tap a dodo to follow it · tap the ground to drop fruit · drag to look around</span>
+  <span class="hint">Tap a dodo to follow · tap ground for fruit · drag to look</span>
+  <div id="weather" class="seg" role="group" aria-label="Weather"></div>
   <button id="call">Call dodo</button>
   <button id="speed">Speed ×1</button>
-  <button id="mode">Brain: mixed</button>
   <button id="forget">New colony</button>
 </footer>
 <!-- three.js stays a classic script so it loads as the global THREE before the modules run -->

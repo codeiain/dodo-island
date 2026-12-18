@@ -3,7 +3,6 @@
 export const sim = {
   time: 0,          // simulated seconds since start
   speed: 1,         // simulation steps per frame
-  mode: 'mixed',    // brain mode for every dodo: 'mixed' | 'neural' | 'instinct'
   colony: [],       // living dodos
   eggs: [],         // eggs waiting to hatch
   fruit: [],        // fruit dropped by the player

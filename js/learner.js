@@ -1,7 +1,8 @@
 // Reinforcement learning for action choice (Q-learning with experience replay).
 // The goal is survival: staying fed and rested, not dying, and having chicks.
 //
-// Every dodo has its own network (from its genes) and keeps training it in life.
+// The network is the whole brain: every decision comes from it. Every dodo has
+// its own network (from its genes) and keeps training it in life.
 // For every option the brain lists, the network predicts Q: how much reward
 // will follow if he picks it. Reward is the change in wellbeing (food and
 // energy kept up), a small bonus for seeing new ground and for mating, minus
@@ -9,29 +10,23 @@
 // each decision the previous one becomes an experience: (what he picked,
 // reward since, options he had next). Replaying experiences teaches the network
 //   Q(picked) ≈ reward + GAMMA * best Q of the next options.
-import { sim } from './state.js';
-
-export const TYPES = ['fruit', 'heard', 'bush', 'explore', 'wander', 'sleep', 'idle', 'mate'];
-export const N_FEATURES = TYPES.length + 9;
+export const TYPES = ['fruit', 'heard', 'bush', 'explore', 'wander', 'sleep', 'idle', 'mate', 'shelter'];
+export const WEATHER_INPUTS = ['rain', 'storm', 'heat', 'cold']; // sunny = all zero
+export const N_FEATURES = TYPES.length + 9 + WEATHER_INPUTS.length + 1;
+// Chance of a random choice, so he keeps trying new things: high when young, settling to 8%.
+export const exploreRate = d => Math.max(0.08, 0.35 - d.L.decisions / 300);
 const GAMMA = 0.9, LR = 0.01, BATCH = 32, BUFFER = 3000;
-export const REWARD = { death: -5, collapse: -1, mate: 2 };
+// Innate signals, not decisions: pain from hunger, the taste of food, and the
+// drive to breed. What to do about them is up to the network.
+export const REWARD = { death: -5, collapse: -1, mate: 2, bite: 0.3, hungerPain: 0.3 /* per second below 15 food */ };
 
-// `exp` is experience inherited with the brain: chicks of experienced parents
-// trust their network sooner.
-export function newLearner(net, exp = 0) {
-  return { net, buffer: [], pending: null, decisions: 0, byNet: 0, exp, avgReward: 0, avgLoss: 0, bonus: 0, lastOpts: [] };
-}
-
-// Chance of following instinct instead of the network in mixed mode:
-// starts at 1 and fades to 0.1 as experience builds.
-export function instinctShare(d) {
-  if (sim.mode === 'instinct') return 1;
-  if (sim.mode === 'neural') return 0;
-  return Math.max(0.1, 1 - (d.L.exp + d.L.decisions) / 600);
+export function newLearner(net) {
+  return { net, buffer: [], pending: null, decisions: 0, avgReward: 0, avgLoss: 0, bonus: 0, lastOpts: [] };
 }
 
 // How good his state is: 0 when fed and rested, more negative as either runs low.
-const wellbeing = d => -((1 - d.food / 100) ** 2) - ((1 - d.energy / 100) ** 2);
+// Hunger weighs double: an empty stomach kills, tiredness only slows him down.
+const wellbeing = d => -2 * ((1 - d.food / 100) ** 2) - ((1 - d.energy / 100) ** 2);
 
 function remember(d, next) {
   const L = d.L, p = L.pending;
@@ -49,7 +44,6 @@ export function record(d, pick, opts) {
   remember(d, opts.map(o => o.f));
   d.L.pending = { x: pick.f, wb: wellbeing(d), seen: d.mem.seen.size };
   d.L.decisions++;
-  if (pick.by === 'net') d.L.byNet++;
 }
 
 export function reward(d, amount) { d.L.bonus += amount; }

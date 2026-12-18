@@ -3,7 +3,7 @@ import { esc, avg } from './util.js';
 import { sim, events } from './state.js';
 import { R, things, cells, CELL } from './world.js';
 import { explored } from './memory.js';
-import { instinctShare } from './learner.js';
+import { weather, KINDS, sheltered } from './weather.js';
 import { TRAITS, norm } from './genes.js';
 import { age, averageTraits } from './colony.js';
 
@@ -16,7 +16,7 @@ if (innerWidth > 900) { $('mind').open = true; $('colonyPanel').open = true; }
 let rosterKey = '';
 function renderColony() {
   const s = sim.stats;
-  $('pop').textContent = `${sim.colony.length} dodo${sim.colony.length === 1 ? '' : 's'}, ${sim.eggs.length} egg${sim.eggs.length === 1 ? '' : 's'}. `
+  $('pop').textContent = `Weather: ${KINDS[weather.kind].label}${weather.auto ? ' (auto)' : ''}. ${sim.colony.length} dodo${sim.colony.length === 1 ? '' : 's'}, ${sim.eggs.length} egg${sim.eggs.length === 1 ? '' : 's'}. `
     + `Generation ${s.maxGen} reached. ${s.born} hatched, ${s.starved} starved, ${s.old} died of old age`
     + (s.newcomers ? `, ${s.newcomers} newcomer${s.newcomers > 1 ? 's' : ''}` : '') + '.';
 
@@ -74,9 +74,11 @@ function drawEvolution() {
 
 // ---- Selected dodo's mind ----
 const doingText = { fruit: 'going for fruit', heard: 'investigating a noise', bush: 'foraging', explore: 'exploring', wander: 'wandering',
-  sleep: 'getting ready for a nap', idle: 'looking around', call: 'coming to you', pet: 'enjoying a pat', mate: 'looking for love', court: 'courting' };
-const atText = { fruit: 'eating fruit', bush: 'checking a bush', sleep: 'napping', explore: 'sniffing around', wander: 'pecking at seeds', mate: 'courting' };
-const modeText = { mixed: 'Mixed', neural: 'Network only', instinct: 'Instinct only' };
+  sleep: 'getting ready for a nap', idle: 'looking around', call: 'coming to you', pet: 'enjoying a pat', mate: 'looking for love', court: 'courting',
+  shelter: 'heading for shelter' };
+const weatherWord = { rain: 'rain', storm: 'storm', heat: 'heat', cold: 'cold' };
+const atText = { fruit: 'eating fruit', bush: 'checking a bush', sleep: 'napping', explore: 'sniffing around', wander: 'pecking at seeds', mate: 'courting',
+  shelter: 'sheltering under a palm' };
 
 function renderMind(d) {
   if (!d) { $('mindTitle').textContent = 'No dodos left'; return; }
@@ -85,7 +87,8 @@ function renderMind(d) {
   $('genes').textContent = `Generation ${d.gen}, ${d.parents ? 'child of ' + d.parents.join(' & ') : 'a founder'}. `
     + Object.entries(TRAITS).map(([k, t]) => `${t.label} ${g[k].toFixed(2)}`).join(', ') + '.';
   $('status').innerHTML = esc(d.name) + ' is <b>' + (!a ? 'thinking' : d.phase === 'do' && atText[a.type] ? atText[a.type] : doingText[a.type]) + '</b>'
-    + (d.starving ? ' · starving!' : d.food < 25 ? ' · hungry' : '') + (d.energy < 25 ? ' · tired' : '');
+    + (d.starving ? ' · starving!' : d.food < 25 ? ' · hungry' : '') + (d.energy < 25 ? ' · tired' : '')
+    + (weather.kind !== 'sunny' ? (sheltered(d) ? ' · sheltered' : ' · out in the ' + weatherWord[weather.kind]) : '');
   $('thought').textContent = d.thought;
   $('food').style.width = d.food + '%'; $('energy').style.width = d.energy + '%';
   const ks = [...m.known.values()];
@@ -102,9 +105,9 @@ function renderMind(d) {
   $('facts').innerHTML = facts.map(f => '<li>' + esc(f) + '</li>').join('');
   $('log').innerHTML = m.log.map(l => '<li>' + esc(l) + '</li>').join('') || '<li>Nothing yet</li>';
 
-  const L = d.L, share = Math.round(instinctShare(d) * 100);
-  $('brain').textContent = `${modeText[sim.mode]}: follows instinct ${share}%, network ${100 - share}%. `
-    + `${L.decisions} decisions this life, ${L.byNet} by the network. Avg reward ${L.avgReward >= 0 ? '+' : ''}${L.avgReward.toFixed(2)}, error ${L.avgLoss.toFixed(3)}.`;
+  const L = d.L;
+  $('brain').textContent = `Every choice comes from the network. ${L.decisions} decisions this life. `
+    + `Avg reward ${L.avgReward >= 0 ? '+' : ''}${L.avgReward.toFixed(2)}, error ${L.avgLoss.toFixed(3)}.`;
   const top = L.lastOpts.slice(0, 5), qs = top.map(o => o.q);
   const lo = Math.min(...qs, 0), hi = Math.max(...qs, lo + 1e-6);
   $('weigh').innerHTML = top.map(o => {

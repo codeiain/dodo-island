@@ -65,7 +65,7 @@ Pick it with the weather buttons, or **Auto** to let it change by itself every 1
 | Rain | berries regrow 1.6× faster; sight ×0.75; moving costs a bit more; naps in the open restore less | naps normal |
 | Storm | sight halved; moving and standing about tiring; open naps barely work; berries get knocked off | most penalties lifted |
 | Heatwave | moving and standing in the sun drain energy; berries regrow slower | cooler, naps better |
-| Cold snap | keeping warm burns extra food (big dodos cope better); berries regrow slowly | a little warmer |
+| Cold snap | drains warmth fast (big dodos cope better), and being cold burns food; berries regrow at 60% speed | a little warmer |
 
 Dodos get the weather and whether they're under a palm as network inputs, and have a **shelter** option (go to the nearest known palm and wait). Nobody tells them when to use it: they learn from what the weather does to their food and energy.
 
@@ -104,16 +104,16 @@ There are no recipes. Every item is five numbers: **hard, sharp, long, heavy, bi
 
 ## Warmth, wetness and cooperation
 
-- **Warmth** drains in cold, wind and rain (faster when wet, slower for big bodies). Below a quarter warmth for a minute, a dodo freezes to death. Being cold also burns food and saps energy.
+- **Warmth** drains in cold, wind and rain (faster when wet, slower for big bodies), and a little on any night. It recovers whenever the weather itself isn't cold or wet (nights included), and a dry hut warms in any weather. Below a quarter warmth for a minute, a dodo freezes to death. Being cold also burns food and saps energy (this is the only food cost of cold, so it isn't counted twice).
 - **Wetness** comes from rain and storms unless under cover, and dries in shelter, sun or by a fire.
 - **Ways to keep warm, all learned:** shelter, **huddling** close to other dodos (each one nearby slows heat loss), and sitting by a **fire**.
 - **Family:** dodos know their parents, children and siblings (a network input for fights, mating, huddling and teaching).
 
 ## Culture: skills and teaching
 
-- **Skills:** when a dodo pulls something off (cracks a coconut with a tool, chops, cuts fibre, makes a better tool, makes or feeds a fire, builds or improves a hut), it becomes a skill it remembers, with the experiences that taught it.
-- **Watching:** dodos who see it happen learn a little just from watching.
-- **Teaching:** a dodo with a skill can teach a nearby dodo that lacks it. The student takes in the teacher's experiences of that skill, gets some practice, and gains the skill, so it can teach others in turn. Skills can spread through the colony and down generations. There's a small innate reward for teaching, doubled for family.
+- **Skills:** when a dodo pulls something off (cracks a coconut with a tool, chops, cuts fibre, makes a better tool, makes or feeds a fire, builds or improves a hut, or gets warmer or drier by huddling or sheltering in bad weather or at night), it becomes a skill it remembers, with the real experiences behind it: what it chose, the reward that actually followed, and what it could do next.
+- **Watching:** dodos who see it happen get a copy of that real experience.
+- **Teaching:** a dodo with a skill can teach a nearby dodo that lacks it. The student takes in the teacher's real experiences of that skill (so it learns what the skill is actually worth, not an inflated value), gets some practice, and gains the skill, so it can teach others in turn. Skills can spread through the colony and down generations. There's a small innate reward for teaching, doubled for family.
 
 ## Brains
 

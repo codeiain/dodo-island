@@ -4,7 +4,7 @@
 //   rain       berries regrow faster, but he sees less and the mud tires him
 //   storm      he sees much less, moving is exhausting, napping in the open barely works
 //   heatwave   moving and even standing in the sun drain energy; berries regrow slowly
-//   cold snap  keeping warm burns food (big dodos cope better); berries stop growing
+//   cold snap  saps warmth, and being cold burns food (big dodos cope better); berries grow slowly
 // Shelter under a palm (within 2.7 m) or in a hut softens storm, rain and heat, and a little cold.
 import { THREE, dist } from './util.js';
 import { scene } from './scene.js';
@@ -18,7 +18,7 @@ export const KINDS = {
   rain:  { label: 'Rain', sky: 0x7f97a3, sun: 0.25, hemi: 0.5, regrow: 1.6 },
   storm: { label: 'Storm', sky: 0x4a5a66, sun: 0.1, hemi: 0.42, regrow: 1 },
   heat:  { label: 'Heatwave', sky: 0xf2c58a, sun: 0.95, hemi: 0.6, regrow: 0.7 },
-  cold:  { label: 'Cold snap', sky: 0xc9dce6, sun: 0.4, hemi: 0.6, regrow: 0.4 },
+  cold:  { label: 'Cold snap', sky: 0xc9dce6, sun: 0.4, hemi: 0.6, regrow: 0.6 },
 };
 export const ORDER = Object.keys(KINDS);
 
@@ -56,10 +56,10 @@ export function effects(d) {
   if (k === 'rain') e = { food: 1, move: 1.15, still: 1, nap: s ? 1 : 0.6, sight: 0.75 };
   else if (k === 'storm') e = { food: s ? 1 : 1.2, move: 1.4, still: s ? 1 : 1.4, nap: s ? 1 : 0.4, sight: 0.5 };
   else if (k === 'heat') e = { food: 0.9, move: 1.4, still: s ? 0.8 : 1.5, nap: s ? 1.1 : 0.7, sight: 1 };
-  else if (k === 'cold') {
-    const chill = Math.max(1.05, 1.4 - (d.genes.size - 1) * 1.5); // bigger bodies keep warm
-    e = { food: s ? chill * 0.85 : chill, move: 1, still: 1, nap: 0.9, sight: 1 };
-  } else e = { food: 1, move: 1, still: 1, nap: 1, sight: 1 };
+  // Cold costs food only through his warmth (see updateWarmth in behaviour.js),
+  // so it isn't counted twice. Bigger bodies lose heat more slowly.
+  else if (k === 'cold') e = { food: 1, move: 1, still: 1, nap: 0.9, sight: 1 };
+  else e = { food: 1, move: 1, still: 1, nap: 1, sight: 1 };
   // Better huts (tier 2+) shelter more: less hunger and strain, deeper sleep, in any weather.
   if (lvl > 1) { const b = Math.max(0.7, 1 - 0.06 * (lvl - 1)); e.food *= b; e.still *= b; e.nap *= 1 + 0.12 * (lvl - 1); }
   // Night: he sees far less (unless by a fire), and sleep restores more.

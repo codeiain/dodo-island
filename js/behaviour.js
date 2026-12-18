@@ -5,7 +5,7 @@ import { sim, note, CAP, MATE_COOLDOWN, STARVE_LIMIT } from './state.js';
 import { things, blocked, MAX_BERRIES } from './world.js';
 import { learn, perceive, avoid } from './memory.js';
 import { choose, busyAtBush } from './brain.js';
-import { record, reward, lifeEnded, study, observe, REWARD } from './learner.js';
+import { record, reward, lifeEnded, study, tagSkill, REWARD } from './learner.js';
 import { eatFruit } from './fruit.js';
 import { effects, weather, shelterLevel } from './weather.js';
 import { daylight, days } from './daynight.js';
@@ -78,16 +78,17 @@ function use(d, amount) {
 
 // ---- Skills and culture ----
 export const SKILLS = { crack: 'crack coconuts with a tool', chop: 'chop branches', cut: 'cut fibre', tinker: 'make better tools',
-  fire: 'make fire', stoke: 'keep a fire going', build: 'build huts', upgrade: 'improve huts' };
+  fire: 'make fire', stoke: 'keep a fire going', build: 'build huts', upgrade: 'improve huts',
+  keepWarm: 'keep warm in the cold (huddling, by a fire)', keepDry: 'take shelter from rain and storms' };
 
 // He just pulled something off: it becomes (or reinforces) a skill he can
 // teach, and dodos who can see him learn a little just by watching.
-function succeed(d, skill, amount) {
-  const p = d.L.pending, sk = d.mem.skills;
+function succeed(d, skill) {
+  const sk = d.mem.skills;
   if (!sk.has(skill)) { sk.set(skill, []); learn(d, `New skill: how to ${SKILLS[skill]}`); }
-  if (p) { const e = sk.get(skill); e.push({ x: p.x, r: amount }); if (e.length > 15) e.shift(); }
   const watchers = sim.colony.filter(o => o !== d && !asleep(o) && dist(o.x, o.z, d.x, d.z) < o.genes.sight);
-  sim.stats.taught += observe(d, watchers, amount);
+  tagSkill(d, skill, watchers); // the experience is filed (and shared) once its outcome is known
+  sim.stats.taught += watchers.length;
 }
 
 // Skills the teacher has that the student lacks.
@@ -104,7 +105,7 @@ function lesson(d, a) {
   const skills = teachable(d, s);
   for (const k of skills) {
     const exps = d.mem.skills.get(k);
-    for (let i = 0; i < 3; i++) s.L.buffer.push(...exps.map(e => ({ x: e.x, r: e.r, next: [] })));
+    for (let i = 0; i < 2; i++) s.L.buffer.push(...exps);
     s.mem.skills.set(k, exps.slice());
     learn(s, `${d.name} taught me how to ${SKILLS[k]}`);
     sim.stats.lessons++;
@@ -154,7 +155,7 @@ function crack(d, a) {
     sim.stats.cracked++; if (power > 0.3) sim.stats.stoneCracks++;
     d.food = Math.min(100, d.food + 35);
     reward(d, REWARD.bite);
-    if (power > 0.3) succeed(d, 'crack', 1.5);
+    if (power > 0.3) succeed(d, 'crack');
     if (power > 0.3 && !d.mem.cracked) { d.mem.cracked = true; learn(d, `A ${tool.name} cracks coconuts open!`); }
     d.thought = 'Coconut! Delicious.';
   } else d.thought = tool ? 'Missed. Try again.' : 'Can\'t get into it with just my beak…';
@@ -178,7 +179,7 @@ function build(d, a) {
   if (res === 'built') {
     sim.stats.huts++;
     reward(d, REWARD.built);
-    succeed(d, 'build', 1);
+    succeed(d, 'build');
     learn(d, 'Finished a hut!');
     note(`${d.name} finished a hut` + (s.builders.size > 1 ? ` (${s.builders.size} dodos helped)` : ''));
     d.thought = 'Done! A roof over our heads.';
@@ -196,7 +197,7 @@ function tinker(d, a) {
   const r = combine(d.carry, t, skill(d), weather.kind !== 'rain' && weather.kind !== 'storm');
   if (r.fire) {
     sim.stats.fires++;
-    reward(d, REWARD.fire); succeed(d, 'fire', 1.5);
+    reward(d, REWARD.fire); succeed(d, 'fire');
     d.thought = 'Sparks… and the tinder caught! FIRE!';
     if (!d.mem.madeFire) { d.mem.madeFire = true; learn(d, 'Striking stones near dry leaves makes fire!'); }
     if (sim.stats.fires === 1) note(`${d.name} made fire by striking stones!`);
@@ -207,7 +208,7 @@ function tinker(d, a) {
   else if (r.broke) d.thought = 'It shattered.';
   else d.thought = r.failed || 'Nothing useful happens.';
   if (r.better) {
-    reward(d, REWARD.tinker); succeed(d, 'tinker', REWARD.tinker + 0.5);
+    reward(d, REWARD.tinker); succeed(d, 'tinker');
     const made = r.result || t;
     learn(d, `Made a ${made.name}`);
     invention(d, made);
@@ -226,7 +227,7 @@ function harvest(d, a) {
     scatter(t, 'stick', 1 + Math.floor(chop * 4)); scatter(t, 'leaf', 1);
     t.bareUntil = sim.time + 60;
     d.thought = chop > 0.2 ? `Chopped branches off ${t.name}.` : `Tugged a branch loose.`;
-    if (chop > 0.2) succeed(d, 'chop', 0.5);
+    if (chop > 0.2) succeed(d, 'chop');
     if (chop > 0.2 && !d.mem.chopped) { d.mem.chopped = true; learn(d, `A ${d.carry.name} chops branches off palms`); }
   } else d.thought = 'Too tough to tear off.';
   use(d, 0.06);
@@ -243,7 +244,7 @@ function strip(d, a) {
     scatter(t, 'fiber', cut > 0.4 ? 2 : 1);
     t.bareUntil = sim.time + 45;
     d.thought = 'Got some fibre.';
-    if (cut > 0.2) succeed(d, 'cut', 0.5);
+    if (cut > 0.2) succeed(d, 'cut');
     if (cut > 0.2 && !d.mem.stripped) { d.mem.stripped = true; learn(d, `A ${d.carry.name} cuts fibre from bushes`); }
   } else d.thought = 'Can\'t get the fibre off.';
   use(d, 0.04);
@@ -263,7 +264,7 @@ function workHut(d, a) {
   if (res === 'upgraded') {
     sim.stats.maxTier = Math.max(sim.stats.maxTier || 1, s.tier);
     s.builders.add(d.id);
-    reward(d, REWARD.built * s.tier); succeed(d, 'upgrade', s.tier);
+    reward(d, REWARD.built * s.tier); succeed(d, 'upgrade');
     for (const h of helpers) { reward(h, REWARD.built); s.builders.add(h.id); }
     learn(d, `Raised a hut to tier ${s.tier}`);
     note(`${d.name} raised a hut to tier ${s.tier} with a ${d.carry.name}` + (helpers.length ? `, helped by ${helpers.map(h => h.name).join(' & ')}` : ''));
@@ -275,10 +276,20 @@ function workHut(d, a) {
 }
 
 // ---- Keeping warm ----
+// Waiting out the weather: if it worked (warmer or drier than when he started,
+// in bad weather or at night), that's a weather skill he can teach.
+const rough = () => weather.kind === 'cold' || weather.kind === 'storm' || weather.kind === 'rain' || daylight() < 0.1;
+function weatherLesson(d, a) {
+  if (a.w0 === undefined) return;
+  if (!rough()) return;
+  if (d.warmth > a.w0 + 0.03) succeed(d, 'keepWarm');
+  else if (d.wet < a.wet0 - 0.03 || (weather.kind !== 'cold' && d.wet < 0.1 && a.type === 'shelter')) succeed(d, 'keepDry');
+}
 function huddle(d, a) {
   d.anim = 'huddle';
+  if (a.w0 === undefined) { a.w0 = d.warmth; a.wet0 = d.wet; }
   const gone = a.fire ? !fires.includes(a.ref) : !sim.colony.includes(a.ref) || dist(a.ref.x, a.ref.z, d.x, d.z) > 2.5;
-  if (gone || d.pt > a.dur) finish(d);
+  if (gone || d.pt > a.dur) { weatherLesson(d, a); finish(d); }
 }
 function stoke(d, a) {
   d.anim = 'peck';
@@ -288,7 +299,7 @@ function stoke(d, a) {
     d.thought = 'Keep it burning.';
     if (!d.mem.stoked) { d.mem.stoked = true; learn(d, 'Fires need feeding'); }
     d.carry = null;
-    reward(d, REWARD.fire * 0.2); succeed(d, 'stoke', 0.5);
+    reward(d, REWARD.fire * 0.2); succeed(d, 'stoke');
   }
   finish(d);
 }
@@ -458,7 +469,11 @@ function doing(d, a, dt) {
   else if (a.type === 'mate') court(d, a);
   else if (a.type === 'court') { d.anim = 'court'; if (d.pt > 4) finish(d); }
   else if (a.type === 'idle') { d.anim = 'idle'; if (d.pt > a.dur) finish(d); }
-  else if (a.type === 'shelter') { d.anim = 'idle'; if (d.pt > a.dur) finish(d); }
+  else if (a.type === 'shelter') {
+    d.anim = 'idle';
+    if (a.w0 === undefined) { a.w0 = d.warmth; a.wet0 = d.wet; }
+    if (d.pt > a.dur) { weatherLesson(d, a); finish(d); }
+  }
   else if (a.type === 'gather') gather(d, a);
   else if (a.type === 'crack') crack(d, a);
   else if (a.type === 'build') build(d, a);
@@ -500,7 +515,10 @@ function updateWarmth(d, dt, a) {
   // Nights are chilly even in fine weather.
   const chill = (k === 'cold' ? 0.007 : k === 'storm' ? 0.004 : k === 'rain' ? 0.002 : 0) + 0.002 * (1 - daylight());
   const loss = chill * (1 + 1.5 * d.wet) / d.genes.size * (lvl ? Math.max(0.2, 1 - 0.25 * lvl) : 1) / (1 + 0.7 * (still ? close : 0));
-  const gain = (chill ? 0 : 0.01) + (fire ? 0.06 : 0) + (still ? close * 0.004 : 0);
+  // He warms up whenever the weather itself isn't cold or wet (nights included,
+  // so a soaked dodo can recover once the sky clears), and a dry hut warms him in any weather.
+  const harsh = k === 'cold' || k === 'storm' || k === 'rain';
+  const gain = (harsh ? 0 : 0.01) + (lvl ? 0.004 * lvl : 0) + (fire ? 0.06 : 0) + (still ? close * 0.004 : 0);
   d.warmth = clamp01(d.warmth + dt * (gain - loss));
   d.chilled = d.warmth < 0.25 ? d.chilled + dt : Math.max(0, d.chilled - dt);
   if (d.warmth < 0.6) reward(d, -REWARD.coldPain * (0.6 - d.warmth) / 0.6 * dt);
@@ -519,10 +537,10 @@ export function updateDodo(d, dt) {
   // Weather multiplies both (see weather.js).
   // A skilled beak costs food too (the brain power and muscle behind it).
   d.food = Math.max(0, d.food - dt * w.food * ((sleeping ? 0.22 : running ? 0.75 : 0.5) * g.metabolism * g.size
-    + Math.max(0, g.sight - 5.5) * 0.03 + Math.max(0, g.beak - 0.2) * 0.12 + Math.max(0, g.brain - 10) * 0.005) * (1 + cold));
+    + Math.max(0, g.sight - 5.5) * 0.03 + Math.max(0, g.beak - 0.2) * 0.12 + Math.max(0, g.brain - 10) * 0.005) * (1 + 0.8 * cold));
   // Energy: moving costs more the faster he's built.
   if (!sleeping) d.energy = Math.max(0, d.energy - dt * (running ? 1.3 : moving ? 0.65 : 0.25)
-    * (moving ? g.speed ** 2 * w.move : w.still) * (d.food === 0 ? 2 : 1) * (1 + cold));
+    * (moving ? g.speed ** 2 * w.move : w.still) * (d.food === 0 ? 2 : 1) * (1 + 0.8 * cold));
   if (d.energy === 0 && !sleeping) {
     reward(d, REWARD.collapse);
     start(d, { type: 'sleep', x: null, lock: true, why: 'Too tired… can\'t… walk…' });

@@ -48,14 +48,11 @@ export function newLearner(net, heritage = []) {
     batch: Math.max(8, Math.round(net.nH * 1.4)) };
 }
 
-// Culture: dodos watching nearby learn from what another just pulled off, as if
-// they'd tried it themselves (the act, and the reward it brought).
-export function observe(d, watchers, amount) {
-  const p = d.L.pending;
-  if (!p) return 0;
-  for (const o of watchers) o.L.buffer.push({ x: p.x, r: amount, next: [] });
-  return watchers.length;
-}
+// Culture: when a dodo pulls something off, the real experience (what he chose,
+// the reward it actually brought, what he could do next) is filed under that
+// skill once it completes, and dodos who watched it get a copy, as if they'd
+// lived it. Real outcomes, so a lesson teaches what something is truly worth.
+export function tagSkill(d, skill, watchers) { d.L.tag = { skill, watchers }; }
 
 // A sample of a dodo's experiences to hand down, favouring the most recent.
 export const HERITAGE = 600;
@@ -77,8 +74,15 @@ function remember(d, next) {
   if (!p) return;
   const r = (wellbeing(d) - p.wb) * 10 + (d.mem.seen.size - p.seen) * 0.01 + L.bonus;
   L.bonus = 0;
-  L.buffer.push({ x: p.x, r, next });
+  const e = { x: p.x, r, next };
+  L.buffer.push(e);
   if (L.buffer.length > BUFFER) L.buffer.splice(0, L.buffer.length - BUFFER);
+  if (L.tag) {
+    const list = d.mem.skills.get(L.tag.skill);
+    if (list) { list.push(e); if (list.length > 15) list.shift(); }
+    for (const o of L.tag.watchers) o.L.buffer.push(e);
+    L.tag = null;
+  }
   L.avgReward += 0.05 * (r - L.avgReward);
   replay(L);
 }

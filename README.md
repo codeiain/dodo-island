@@ -1,6 +1,23 @@
 # Dodo island
 
-A 3D island with a colony of dodos that learn and evolve. Each dodo has genes and its own neural network. It gets hungry and tired, explores, learns about its world in its life, and (if it stays fed long enough) mates and lays eggs. Chicks inherit a mutated mix of their parents' genes and brains, so over generations the colony evolves. Static site, no build step; three.js r128 loads from cdnjs.
+A 3D island of five biomes, each with its own colony of dodos that learn and evolve. Each dodo has genes and its own neural network. It gets hungry and tired, explores, learns about its world in its life, and (if it stays fed long enough) mates and lays eggs. Chicks inherit a mutated mix of their parents' genes and brains, so over generations the colony evolves. Static site, no build step; three.js r128 loads from cdnjs.
+
+## The island: biomes and colonies
+
+The island (radius 60) has five biomes (`js/world.js`), each about the size of the original island, with its own climate on top of the island-wide weather:
+
+| Biome | Climate | Resources |
+| --- | --- | --- |
+| Grassland (centre) | mild | balanced |
+| Forest | shady: trees soften sun and wind, but you see less far | many trees (lots of sticks), good berries |
+| Desert | always hot: moving and sun are tiring, thirst ×1.8 | many rocks and stones, cactus fruit, one oasis |
+| Tundra | always chilly, berries regrow slowly | pines, icy ponds |
+| Wetland | always damp (dodos get wet unless under cover), thirst ×0.6 | many ponds, reeds give extra fibre, many bushes |
+
+- **One colony per biome**, each starting with 5 founders in its own colour family near the heart of its biome. Chicks join the colony of the parent who courted. Dodos can mate across colonies, so genes flow between them.
+- **Colony loyalty:** dodos care about their own colony (not others), know whether another dodo is from their colony (a network input), and each colony has its own hall of fame and newcomers.
+- **Thirst:** a water need that drains steadily (faster in heat, in the desert and when running). Dodos drink at ponds they've found (a learned option), catch rain when out in it, and get some water from coconuts and berries. Thirst hurts below 30; 40 seconds with no water kills.
+- **What happened in 2-hour test runs:** it runs fast (about 0.6 s of computing per simulated minute with 25 dodos and 176 landmarks), but survival is poor. Every colony hovered at 2–3 dodos and needed hundreds of newcomers, mostly to cold and starvation.
 
 ## Running it
 
@@ -20,10 +37,10 @@ Then open http://localhost:8000.
 | `css/style.css` | Styles |
 | `js/main.js` | Entry point: simulation step and frame loop |
 | `js/state.js` | Shared state: clock, settings, the colony, colony news, constants |
-| `js/colony.js` | Creating dodos, eggs and hatching, deaths, newcomers |
+| `js/colony.js` | Colonies (one per biome), creating dodos, eggs and hatching, deaths, hall of fame, newcomers |
 | `js/genes.js` | Genome, crossover and mutation |
 | `js/scene.js` | Renderer, camera, lights, mesh helper |
-| `js/world.js` | Island, landmarks, berry regrowth, walkability |
+| `js/world.js` | Island, biomes and their climates, landmarks, spatial index, berry regrowth, walkability |
 | `js/fruit.js` | Fruit the player drops |
 | `js/crafts.js` | Items as properties, combining rules, tool powers, fire, tiered huts |
 | `js/daynight.js` | Day length, daylight, day count and time-of-day labels |

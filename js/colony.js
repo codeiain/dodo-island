@@ -1,7 +1,7 @@
-// The colony: creating dodos, eggs and hatching, deaths, and newcomers.
-import { THREE, rand, spot } from './util.js';
+// Colonies: one per biome. Creating dodos, eggs and hatching, deaths, and newcomers.
+import { THREE, rand } from './util.js';
 import { scene, mesh } from './scene.js';
-import { freeNear } from './world.js';
+import { freeNear, biomeAt, biomeCentre, BIOMES, BIOME_KEYS } from './world.js';
 import { sim, START_DODOS, MATURE, HATCH_TIME } from './state.js';
 import { randomGenes, breed, TRAITS } from './genes.js';
 import { buildModel, removeModel } from './dodo-model.js';
@@ -20,11 +20,18 @@ export const age = d => sim.time - d.born;
 export const kin = (a, b) => a.parentIds.includes(b.id) || b.parentIds.includes(a.id) || a.parentIds.some(id => b.parentIds.includes(id));
 export const grown = d => Math.min(1, age(d) / MATURE);
 
-export function createDodo(genes, x, z, gen = 1, parents = null, heritage = [], parentIds = []) {
+// Each colony: { id, biome, name, hue, best: hall-of-fame record }.
+const HUES = { grass: 0.3, forest: 0.4, desert: 0.07, tundra: 0.58, wetland: 0.78 };
+export const colonyOf = d => sim.colonies[d.colony];
+export const membersOf = c => sim.colony.filter(d => d.colony === c.id);
+const colonyAt = (x, z) => sim.colonies.find(c => c.biome === biomeAt(x, z)) || sim.colonies[0];
+
+export function createDodo(genes, x, z, gen = 1, parents = null, heritage = [], parentIds = [], colony = 0) {
   const d = {
     id: nextId++, name: nextName(), gen, parents, genes, born: sim.time, lifespan: rand(540, 780), children: 0,
     x, z, dir: rand(0, 6.28), side: 1,
-    food: 70, energy: 80,
+    food: 70, energy: 80, water: 80, parched: 0,
+    colony,           // index into sim.colonies
     act: null,        // current action chosen by the brain
     phase: 'go',      // 'go' = walking to the action's target, 'do' = performing it
     pt: 0,            // seconds spent in the 'do' phase
@@ -64,8 +71,9 @@ export function removeDodo(d) {
   sim.colony = sim.colony.filter(o => o !== d);
   // Hall of fame: remember the brain and experiences of the most successful
   // dodo so far (chicks count most, then days lived), for newcomers to inherit.
-  const fitness = d.children * 2 + (sim.time - d.born) / 120;
-  if (fitness > (sim.bestFitness || 0)) { sim.bestFitness = fitness; sim.lastBrain = d.L.net; sim.lastHeritage = heritageOf(d); sim.bestName = d.name; }
+  // (one hall of fame per colony).
+  const c = colonyOf(d), fitness = d.children * 2 + (sim.time - d.born) / 120;
+  if (c && fitness > c.best.fitness) c.best = { fitness, net: d.L.net, heritage: heritageOf(d), name: d.name };
   if (sim.selected === d) sim.selected = sim.colony[0] || null;
 }
 
@@ -79,7 +87,7 @@ export function layEgg(a, b) {
   const shell = mesh(new THREE.SphereGeometry(0.28, 10, 8), 0xf6f0e0);
   shell.scale.y = 1.3; shell.position.y = 0.34; g.add(shell);
   g.position.set(p.x, 0, p.z); scene.add(g);
-  sim.eggs.push({ x: p.x, z: p.z, mesh: g, shell, hatchAt: sim.time + HATCH_TIME, genes, gen: Math.max(a.gen, b.gen) + 1, parents: [a.name, b.name], parentIds: [a.id, b.id],
+  sim.eggs.push({ x: p.x, z: p.z, mesh: g, shell, hatchAt: sim.time + HATCH_TIME, genes, gen: Math.max(a.gen, b.gen) + 1, parents: [a.name, b.name], parentIds: [a.id, b.id], colony: a.colony, // chicks join the colony of the parent who courted
     heritage: [...heritageOf(a, HERITAGE / 2), ...heritageOf(b, HERITAGE / 2)] });
   a.children++; b.children++;
 }
@@ -91,7 +99,7 @@ export function updateEggs() {
     if (left > 0) continue;
     scene.remove(e.mesh);
     sim.eggs = sim.eggs.filter(x => x !== e);
-    const d = createDodo(e.genes, e.x, e.z, e.gen, e.parents, e.heritage, e.parentIds);
+    const d = createDodo(e.genes, e.x, e.z, e.gen, e.parents, e.heritage, e.parentIds, e.colony);
     d.food = 60; d.energy = 70;
     learn(d, `Hatched! Parents: ${e.parents.join(' & ')}`);
     sim.stats.born++;
@@ -105,15 +113,19 @@ export function averageTraits(list) {
   return out;
 }
 
+// Start the island over: one colony per biome, each with START_DODOS founders
+// in its own colour family, starting near the heart of its biome.
 export function foundColony() {
   for (const d of sim.colony.slice()) removeModel(d.model);
   for (const e of sim.eggs) scene.remove(e.mesh);
-  Object.assign(sim, { colony: [], eggs: [], selected: null, history: [], lastBrain: null, lastHeritage: [], bestFitness: 0, bestName: null,
-    stats: { born: 0, starved: 0, old: 0, maxGen: 1, newcomers: 0, cracked: 0, stoneCracks: 0, huts: 0, fights: 0, maxTier: 0, bestTool: null, froze: 0, fires: 0, taught: 0, lessons: 0, taughtSkills: [] } });
+  Object.assign(sim, { colony: [], eggs: [], selected: null, history: [],
+    colonies: BIOME_KEYS.map((b, id) => ({ id, biome: b, name: BIOMES[b].label + ' colony', hue: HUES[b], best: { fitness: 0, net: null, heritage: [], name: null } })),
+    stats: { born: 0, starved: 0, old: 0, maxGen: 1, newcomers: 0, cracked: 0, stoneCracks: 0, huts: 0, fights: 0, maxTier: 0, bestTool: null, froze: 0, fires: 0, taught: 0, lessons: 0, taughtSkills: [], thirst: 0 } });
   resetCrafts();
-  for (let i = 0; i < START_DODOS; i++) {
-    const p = freeNear(...spot(1, 5));
-    createDodo(randomGenes(), p.x, p.z);
+  for (const c of sim.colonies) for (let i = 0; i < START_DODOS; i++) {
+    const o = biomeCentre(c.biome), p = freeNear(o.x + rand(-4, 4), o.z + rand(-4, 4));
+    const g = randomGenes(); g.hue = (c.hue + rand(-0.04, 0.04) + 1) % 1;
+    createDodo(g, p.x, p.z, 1, null, [], [], c.id);
   }
   sim.founders = averageTraits(sim.colony);
 }
@@ -124,26 +136,33 @@ export function foundColony() {
 // You add a dodo near (x, z). It has random traits, and a brain copied (with
 // mutations) from a random member of the colony, with some of that dodo's
 // experiences, so it has a fair chance. No memories of the island, no skills.
+// It joins the colony of the biome it's placed in.
 export function addDodo(x, z) {
-  const g = randomGenes(), model = sim.colony[(Math.random() * sim.colony.length) | 0];
+  const c = colonyAt(x, z), kin = membersOf(c), pool = kin.length ? kin : sim.colony;
+  const g = randomGenes(), model = pool[(Math.random() * pool.length) | 0];
+  g.hue = (c.hue + rand(-0.04, 0.04) + 1) % 1;
   if (model) { g.brain = model.L.net.nH; g.net = model.L.net.clone().mutate(0.1, 0.05); }
   const p = freeNear(x, z);
-  const d = createDodo(g, p.x, p.z, sim.stats.maxGen, null, model ? heritageOf(model) : []);
+  const d = createDodo(g, p.x, p.z, sim.stats.maxGen, null, model ? heritageOf(model) : [], [], c.id);
   d.origin = 'added';
   learn(d, 'Arrived on the island');
-  note(`${d.name} joined the colony`);
+  note(`${d.name} joined the ${c.name}`);
   sim.stats.added = (sim.stats.added || 0) + 1;
   return d;
 }
 
+// Per colony: with fewer than two members (and eggs) left, a newcomer arrives
+// in its biome with that colony's hall-of-fame brain and experiences.
 export function newcomers() {
-  while (sim.colony.length + sim.eggs.length < 2) {
-    const g = randomGenes();
-    if (sim.lastBrain) { g.brain = sim.lastBrain.nH; g.net = sim.lastBrain.clone().mutate(0.1, 0.05); }
-    const p = freeNear(...spot(2, 8));
-    const d = createDodo(g, p.x, p.z, sim.stats.maxGen, null, sim.lastHeritage || []);
-    d.origin = 'newcomer';
-    learn(d, 'Washed ashore on a strange island');
-    sim.stats.newcomers++;
+  for (const c of sim.colonies) {
+    while (membersOf(c).length + sim.eggs.filter(e => e.colony === c.id).length < 2) {
+      const g = randomGenes(); g.hue = (c.hue + rand(-0.04, 0.04) + 1) % 1;
+      if (c.best.net) { g.brain = c.best.net.nH; g.net = c.best.net.clone().mutate(0.1, 0.05); }
+      const o = biomeCentre(c.biome), p = freeNear(o.x + rand(-6, 6), o.z + rand(-6, 6));
+      const d = createDodo(g, p.x, p.z, sim.stats.maxGen, null, c.best.heritage || [], [], c.id);
+      d.origin = 'newcomer';
+      learn(d, 'Washed ashore on a strange island');
+      sim.stats.newcomers++;
+    }
   }
 }

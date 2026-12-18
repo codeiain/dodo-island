@@ -2,7 +2,7 @@
 // Memories are not inherited: every chick starts out knowing nothing about the island.
 import { dist } from './util.js';
 import { sim } from './state.js';
-import { things, cells } from './world.js';
+import { cells, cellsNear, thingsNear } from './world.js';
 import { effects } from './weather.js';
 import { shelters } from './crafts.js';
 
@@ -35,8 +35,8 @@ export function learn(d, msg) {
 // Mark nearby cells, landmarks and fruit as known.
 export function perceive(d) {
   const m = d.mem, s = d.genes.sight * effects(d).sight; // rain and storms cut visibility
-  for (const c of cells) if (!m.seen.has(c.k) && Math.abs(c.x - d.x) < s && Math.abs(c.z - d.z) < s && dist(c.x, c.z, d.x, d.z) < s) m.seen.add(c.k);
-  for (const t of things) if (!m.known.has(t.id) && dist(t.x, t.z, d.x, d.z) < s + t.r) {
+  for (const c of cellsNear(d.x, d.z, s)) m.seen.add(c.k);
+  for (const t of thingsNear(d.x, d.z, s)) if (!m.known.has(t.id) && dist(t.x, t.z, d.x, d.z) < s + t.r) {
     m.known.set(t.id, { t, v: 1, visits: 0, fruitful: false, left: 0, last: 0, rate: 40 });
     learn(d, 'Found ' + t.name);
   }

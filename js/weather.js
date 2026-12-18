@@ -8,7 +8,7 @@
 // Shelter under a palm (within 2.7 m) or in a hut softens storm, rain and heat, and a little cold.
 import { THREE, dist } from './util.js';
 import { scene } from './scene.js';
-import { things } from './world.js';
+import { things, thingsNear, biomeAt, BIOMES } from './world.js';
 import { shelterTier, nearFire } from './crafts.js';
 import { daylight, dayPhase } from './daynight.js';
 import { sim, note } from './state.js';
@@ -49,7 +49,7 @@ export function updateWeather(dt) {
 }
 
 // How well sheltered he is: 0 in the open, 1 under a palm or in a tier-1 hut, higher in better huts.
-export const shelterLevel = d => Math.max(shelterTier(d.x, d.z), things.some(t => t.kind === 'palm' && dist(t.x, t.z, d.x, d.z) < 2.7) ? 1 : 0);
+export const shelterLevel = d => Math.max(shelterTier(d.x, d.z), thingsNear(d.x, d.z, 3).some(t => t.kind === 'palm' && dist(t.x, t.z, d.x, d.z) < 2.7) ? 1 : 0);
 export const sheltered = d => shelterLevel(d) > 0;
 
 // Multipliers for one dodo right now.
@@ -68,6 +68,11 @@ export function effects(d) {
   else e = { food: 1, move: 1, still: 1, nap: 1, sight: 1 };
   // Better huts (tier 2+) shelter more: less hunger and strain, deeper sleep, in any weather.
   if (lvl > 1) { const b = Math.max(0.7, 1 - 0.06 * (lvl - 1)); e.food *= b; e.still *= b; e.nap *= 1 + 0.12 * (lvl - 1); }
+  // His biome's own climate, on top of the weather.
+  const b = BIOMES[biomeAt(d.x, d.z)];
+  if (b.heat && !s) { e.move *= 1 + 0.3 * b.heat; e.still *= 1 + 0.4 * b.heat; }
+  if (b.shade) { e.move = 1 + (e.move - 1) * 0.5; e.still = 1 + (e.still - 1) * 0.5; e.sight *= 0.8; } // trees soften sun and wind
+  e.thirst = b.thirst * (k === 'heat' ? 1.5 : 1);
   // Night: he sees far less (unless by a fire), and sleep restores more.
   const dark = 1 - daylight();
   if (!nearFire(d.x, d.z)) e.sight *= 1 - 0.55 * dark;

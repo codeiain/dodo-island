@@ -2,7 +2,7 @@
 // body's needs, and death. Every function works on one dodo `d`.
 import { rand, dist } from './util.js';
 import { sim, note, MATURE, MATE_COOLDOWN, STARVE_LIMIT } from './state.js';
-import { things, blocked, MAX_BERRIES } from './world.js';
+import { thingsNear, blocked, biomeAt, BIOMES, MAX_BERRIES } from './world.js';
 import { learn, perceive, avoid } from './memory.js';
 import { choose, busyAtBush } from './brain.js';
 import { record, reward, lifeEnded, study, tagSkill, wellbeing, REWARD, CARE } from './learner.js';
@@ -154,6 +154,7 @@ function crack(d, a) {
     addItem('shell', co.x, co.z); // the empty shell stays: hard, a little sharp
     sim.stats.cracked++; if (power > 0.3) sim.stats.stoneCracks++;
     d.food = Math.min(100, d.food + 35);
+    d.water = Math.min(100, d.water + 20); // coconut water
     reward(d, REWARD.bite);
     if (power > 0.3) succeed(d, 'crack');
     if (power > 0.3 && !d.mem.cracked) { d.mem.cracked = true; learn(d, `A ${tool.name} cracks coconuts open!`); }
@@ -357,7 +358,7 @@ function arrive(d, a) {
     else { resolveHeard(d, false); finish(d); }
   }
   if (a.type === 'sleep') {
-    const p = shelterTier(d.x, d.z) > 0 || things.find(t => t.kind === 'palm' && dist(t.x, t.z, d.x, d.z) < 2.7);
+    const p = shelterTier(d.x, d.z) > 0 || thingsNear(d.x, d.z, 3).find(t => t.kind === 'palm' && dist(t.x, t.z, d.x, d.z) < 2.7);
     d.sleepPalm = !!p; // palm shade or a hut
     // Faster metabolism recovers faster.
     d.sleepRate = (p ? 4 : 2) * d.genes.metabolism * rand(0.9, 1.1);
@@ -406,7 +407,7 @@ function forage(d, a) {
   }
   if (t.berries > 0 && d.food < 92) {
     d.anim = 'eat';
-    if (d.pt - a.next > 0.8) { t.berries--; d.food = Math.min(100, d.food + 18); a.next = d.pt; a.ate++; reward(d, REWARD.bite); }
+    if (d.pt - a.next > 0.8) { t.berries--; d.food = Math.min(100, d.food + 18); d.water = Math.min(100, d.water + 4); a.next = d.pt; a.ate++; reward(d, REWARD.bite); }
   } else if (d.pt - a.next > 0.4) {
     k.left = t.berries; k.last = sim.time;
     if (a.ate) d.thought = `Ate ${a.ate} berr${a.ate > 1 ? 'ies' : 'y'}. Yum.`;
@@ -477,6 +478,14 @@ function doing(d, a, dt) {
   else if (a.type === 'fight') brawl(d, a);
   else if (a.type === 'combine') tinker(d, a);
   else if (a.type === 'huddle') huddle(d, a);
+  else if (a.type === 'drink') {
+    d.anim = 'peck';
+    if (d.pt > 2) {
+      d.water = 100; reward(d, REWARD.bite * 2);
+      if (!d.mem.drank) { d.mem.drank = true; learn(d, `There's water at ${a.ref.name}`); }
+      d.thought = 'Ahh, water.'; finish(d);
+    }
+  }
   else if (a.type === 'teach') lesson(d, a);
   else if (a.type === 'lesson') { d.anim = 'idle'; if (d.pt > 5) finish(d); } // the teacher ends it; this is a safety net
   else if (a.type === 'stoke') stoke(d, a);
@@ -492,13 +501,13 @@ function die(d, cause) {
   dropCarry(d);
   lifeEnded(d, cause === 'old' ? 0 : REWARD.death);
   // Grief: family feel an untimely death deeply, the colony a little.
-  if (cause !== 'old') for (const o of sim.colony) if (o !== d) {
+  if (cause !== 'old') for (const o of sim.colony) if (o !== d && (kin(o, d) || o.colony === d.colony)) {
     const family = kin(o, d);
     reward(o, REWARD.death * (family ? CARE.family : CARE.colony));
-    if (family) learn(o, `${d.name} ${cause === 'starved' ? 'starved' : 'froze'}. I miss them.`);
+    if (family) learn(o, `${d.name} ${cause === 'starved' ? 'starved' : cause === 'thirst' ? 'died of thirst' : 'froze'}. I miss them.`);
   }
-  if (cause === 'starved') sim.stats.starved++; else if (cause === 'froze') sim.stats.froze++; else sim.stats.old++;
-  note(`${d.name} (gen ${d.gen}) ${cause === 'starved' ? 'starved' : cause === 'froze' ? 'froze to death' : 'died of old age'} aged ${days(age(d)).toFixed(1)} days`
+  if (cause === 'starved') sim.stats.starved++; else if (cause === 'froze') sim.stats.froze++; else if (cause === 'thirst') sim.stats.thirst = (sim.stats.thirst || 0) + 1; else sim.stats.old++;
+  note(`${d.name} (gen ${d.gen}) ${cause === 'starved' ? 'starved' : cause === 'froze' ? 'froze to death' : cause === 'thirst' ? 'died of thirst' : 'died of old age'} aged ${days(age(d)).toFixed(1)} days`
     + (d.children ? `, leaving ${d.children} egg${d.children > 1 ? 's' : ''}` : ''));
   removeDodo(d);
 }
@@ -511,16 +520,19 @@ const clamp01 = v => Math.max(0, Math.min(1, v));
 function updateWarmth(d, dt, a) {
   const k = weather.kind, lvl = shelterLevel(d), fire = nearFire(d.x, d.z), still = !a || d.phase === 'do';
   const close = sim.colony.filter(o => o !== d && (!o.act || o.phase === 'do') && Math.abs(o.x - d.x) < 1.6 && Math.abs(o.z - d.z) < 1.6).length;
-  let soak = k === 'rain' ? 0.02 : k === 'storm' ? 0.045 : 0;
+  const bio = BIOMES[biomeAt(d.x, d.z)];
+  // Rain soaks him, and so does a damp biome (the wetland), unless he's under cover.
+  let soak = (k === 'rain' ? 0.02 : k === 'storm' ? 0.045 : 0) + bio.damp * 0.008;
   soak *= lvl >= 2 ? 0 : lvl === 1 ? 0.4 : 1;
   const dry = soak ? 0 : 0.008 + (k === 'heat' ? 0.03 : 0) + (lvl ? 0.01 : 0);
   d.wet = clamp01(d.wet + dt * (soak - dry - (fire ? 0.05 : 0)));
   // Nights are chilly even in fine weather.
-  const chill = (k === 'cold' ? 0.007 : k === 'storm' ? 0.004 : k === 'rain' ? 0.002 : 0) + 0.002 * (1 - daylight());
+  // Cold biomes (the tundra) are always chilly; trees break the wind.
+  const chill = ((k === 'cold' ? 0.007 : k === 'storm' ? 0.004 : k === 'rain' ? 0.002 : 0) + 0.002 * (1 - daylight()) + bio.cold * 0.006) * (bio.shade ? 0.8 : 1);
   const loss = chill * (1 + 1.5 * d.wet) / d.genes.size * (lvl ? Math.max(0.2, 1 - 0.25 * lvl) : 1) / (1 + 0.7 * (still ? close : 0));
   // He warms up whenever the weather itself isn't cold or wet (nights included,
   // so a soaked dodo can recover once the sky clears), and a dry hut warms him in any weather.
-  const harsh = k === 'cold' || k === 'storm' || k === 'rain';
+  const harsh = k === 'cold' || k === 'storm' || k === 'rain' || bio.cold > 0;
   const gain = (harsh ? 0 : 0.01) + (lvl ? 0.004 * lvl : 0) + (fire ? 0.06 : 0) + (still ? close * 0.004 : 0);
   d.warmth = clamp01(d.warmth + dt * (gain - loss));
   d.chilled = d.warmth < 0.25 ? d.chilled + dt : Math.max(0, d.chilled - dt);
@@ -529,14 +541,14 @@ function updateWarmth(d, dt, a) {
 }
 
 // Caring: each dodo feels how others are doing, weighted by closeness: family
-// at half his own weight, the rest of the colony at a tenth. So a family member
+// at half his own weight, the rest of his colony at a tenth, other colonies not at all. So a family member
 // eating or getting warm feels good to him, and their hunger feels bad.
 export function care() {
   const now = new Map(sim.colony.map(d => [d, wellbeing(d) - (1 - d.warmth) * 0.5]));
   const change = new Map(sim.colony.map(d => [d, d.wbLast === undefined ? 0 : now.get(d) - d.wbLast]));
   for (const d of sim.colony) {
     let felt = 0;
-    for (const o of sim.colony) if (o !== d) felt += change.get(o) * (kin(d, o) ? CARE.family : CARE.colony);
+    for (const o of sim.colony) if (o !== d) felt += change.get(o) * (kin(d, o) ? CARE.family : o.colony === d.colony ? CARE.colony : 0);
     if (felt) reward(d, felt * 10);
   }
   for (const d of sim.colony) d.wbLast = now.get(d);
@@ -562,8 +574,12 @@ export function updateDodo(d, dt) {
     reward(d, REWARD.collapse);
     start(d, { type: 'sleep', x: null, lock: true, why: 'Too tired… can\'t… walk…' });
   }
+  // Water: runs out faster in heat, in dry biomes and when running; rain gives a sip if he's out in it.
+  d.water = Math.max(0, d.water - dt * 0.3 * w.thirst * (running ? 1.5 : 1) * (sleeping ? 0.5 : 1));
+  if ((weather.kind === 'rain' || weather.kind === 'storm') && shelterLevel(d) === 0) d.water = Math.min(100, d.water + dt * 0.25);
   reward(d, REWARD.alive * dt);
   if (d.food < 30) reward(d, -REWARD.hungerPain * (1 - d.food / 30) * dt);
+  if (d.water < 30) reward(d, -REWARD.thirstPain * (1 - d.water / 30) * dt);
   // The urge to breed builds over about a day once he's grown and free to.
   if (age(d) >= MATURE && sim.time >= d.mateReadyAt) d.longing = Math.min(1, d.longing + dt / DAY);
   if (d.longing > 0) reward(d, -REWARD.longing * d.longing * dt);
@@ -571,6 +587,8 @@ export function updateDodo(d, dt) {
   d.starving = d.food === 0 ? d.starving + dt : 0;
   if (d.starving > STARVE_LIMIT * g.size) { die(d, 'starved'); return; }
   if (d.chilled > 60) { die(d, 'froze'); return; }
+  d.parched = d.water === 0 ? d.parched + dt : 0;
+  if (d.parched > 40) { die(d, 'thirst'); return; }
   if (age(d) > d.lifespan) { die(d, 'old'); return; }
 
   perceive(d);

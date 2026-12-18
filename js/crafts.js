@@ -273,7 +273,8 @@ function updateFires(dt, kind) {
 }
 
 // ---- Simulation ----
-const CAP = { stick: 8, leaf: 6, coconut: 8, fiber: 3, stone: 8 };
+// Island-wide caps on loose materials (scarce for a big island with five colonies).
+const CAP = { stick: 30, leaf: 24, coconut: 16, fiber: 12, stone: 30 };
 let spawnT = 0;
 // `kind` is the weather: storms speed up decay and knock coconuts down; lightning
 // and heatwaves can start fires. Returns colony news, if any.
@@ -281,7 +282,7 @@ export function updateCrafts(dt, kind) {
   const news = [], storm = kind === 'storm';
   updateFires(dt, kind);
   if ((storm && Math.random() < dt / 400) || (kind === 'heat' && Math.random() < dt / 600)) {
-    const t = things.filter(t => t.kind === (storm ? 'palm' : 'bush'))[(Math.random() * 10) | 0];
+    const pool = things.filter(t => t.kind === (storm ? 'palm' : 'bush')), t = pool[(Math.random() * pool.length) | 0];
     if (t) { const p = near(t, 1.4, 2.4); lightFire(p.x, p.z, storm ? 240 : 150); news.push(storm ? 'Lightning set a fire!' : 'A bush caught fire in the heat!'); }
   }
   spawnT += dt;
@@ -290,11 +291,13 @@ export function updateCrafts(dt, kind) {
     const palms = things.filter(t => t.kind === 'palm'), bushes = things.filter(t => t.kind === 'bush'), rocks = things.filter(t => t.kind === 'rock');
     const pick = a => a[(Math.random() * a.length) | 0];
     const drop = (kind, from, chance) => { if (count(kind) < CAP[kind] && Math.random() < chance) { const p = near(pick(from), 1.3, 2.8); addItem(kind, p.x, p.z); } };
-    drop('stick', Math.random() < 0.5 ? palms : bushes, 0.05);
-    drop('leaf', Math.random() < 0.5 ? palms : bushes, 0.04);
-    drop('coconut', palms, storm ? 0.5 : 0.12);
-    drop('fiber', bushes, 0.01);
-    drop('stone', rocks, 0.006);
+    // Sticks mostly fall where the trees are (the forest); wetland reeds give fibre.
+    const reeds = bushes.filter(t => t.biome === 'wetland');
+    drop('stick', Math.random() < 0.6 ? palms : bushes, 0.2);
+    drop('leaf', Math.random() < 0.5 ? palms : bushes, 0.16);
+    drop('coconut', palms.filter(t => t.name.startsWith('Palm')), storm ? 0.8 : 0.3);
+    drop('fiber', Math.random() < 0.6 && reeds.length ? reeds : bushes, 0.05);
+    drop('stone', rocks, 0.02);
   }
   for (const s of shelters.slice()) {
     if (s.tier >= 1) {
@@ -316,5 +319,5 @@ export function resetCrafts() {
   fires.length = 0;
   const rocks = things.filter(t => t.kind === 'rock');
   for (let i = 0; i < CAP.stone; i++) { const p = near(rocks[(i * 7) % rocks.length], 1.3, 2.5); addItem('stone', p.x, p.z); }
-  for (let i = 0; i < 6; i++) { const p = freeNear(rand(-R + 3, R - 3), rand(-R + 3, R - 3)); addItem(i % 2 ? 'stick' : 'leaf', p.x, p.z); }
+  for (let i = 0; i < 20; i++) { const t = things[(Math.random() * things.length) | 0], p = near(t, 1.4, 3); addItem(i % 2 ? 'stick' : 'leaf', p.x, p.z); }
 }

@@ -10,7 +10,7 @@
 // each decision the previous one becomes an experience: (what he picked,
 // reward since, options he had next). Replaying experiences teaches the network
 //   Q(picked) ≈ reward + GAMMA * best Q of the next options.
-export const TYPES = ['fruit', 'heard', 'bush', 'explore', 'wander', 'sleep', 'idle', 'mate', 'shelter', 'gather', 'crack', 'build', 'fight', 'combine', 'harvest', 'strip', 'work', 'huddle', 'stoke', 'teach'];
+export const TYPES = ['fruit', 'heard', 'bush', 'explore', 'wander', 'sleep', 'idle', 'mate', 'shelter', 'gather', 'crack', 'build', 'fight', 'combine', 'harvest', 'strip', 'work', 'huddle', 'stoke', 'teach', 'drink'];
 export const WEATHER_INPUTS = ['rain', 'storm', 'heat', 'cold']; // sunny = all zero
 // option type, 9 basics, weather, shelter level, the properties of what he holds and of the item an option is
 // about (5 each), what his held item is good for (4), beak gene, practice, hut progress, hut tier, tool fit,
@@ -18,7 +18,8 @@ export const WEATHER_INPUTS = ['rain', 'storm', 'heat', 'cold']; // sunny = all 
 // plus warmth, wetness, whether the other dodo is family, and how much fuel a fire has
 // plus daylight and whether the sun is rising or setting
 // plus his longing to breed
-export const N_FEATURES = TYPES.length + 9 + WEATHER_INPUTS.length + 1 + 5 + 5 + 4 + 2 + 3 + 4 + 4 + 2 + 1;
+// plus water, whether the other dodo is from his colony, and his biome's heat, cold and damp
+export const N_FEATURES = TYPES.length + 9 + WEATHER_INPUTS.length + 1 + 5 + 5 + 4 + 2 + 3 + 4 + 4 + 2 + 1 + 5;
 // Chance of a random choice, so he keeps trying new things: high when young, settling to 8%.
 export const exploreRate = d => Math.max(0.06, 0.35 - d.L.decisions / 250);
 const GAMMA = 0.9, LR = 0.01, BATCH = 32, BUFFER = 3000;
@@ -41,6 +42,7 @@ export const REWARD = {
   brawl: -0.2,       // effort of fighting, even when he wins
   hungerPain: 0.5,   // per second, growing as food falls below 30
   tiredPain: 0.2,    // per second, growing as energy falls below 20
+  thirstPain: 0.5,   // per second, growing as water falls below 30
 };
 // How much he feels for others, by closeness: himself first, then family, then the colony.
 export const CARE = { family: 0.5, colony: 0.1 };
@@ -72,7 +74,7 @@ export function study(d) { if (d.L.buffer.length) replay(d.L); }
 
 // How good his state is: 0 when fed and rested, more negative as either runs low.
 // Hunger weighs double: an empty stomach kills, tiredness only slows him down.
-export const wellbeing = d => -2 * ((1 - d.food / 100) ** 2) - ((1 - d.energy / 100) ** 2);
+export const wellbeing = d => -2 * ((1 - d.food / 100) ** 2) - ((1 - d.energy / 100) ** 2) - 1.5 * ((1 - d.water / 100) ** 2);
 
 function remember(d, next) {
   const L = d.L, p = L.pending;

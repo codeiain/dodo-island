@@ -1,129 +1,230 @@
-// The island: terrain, landmarks the dodo can perceive, berry regrowth and walkability.
-import { THREE, rand, spot, dist } from './util.js';
+// The island: biomes, terrain, landmarks the dodos can perceive, berry regrowth and walkability.
+import { THREE, rand, dist } from './util.js';
 import { scene, mesh } from './scene.js';
 
-export const R = 26; // island radius
+export const R = 60; // island radius
 export const MAX_BERRIES = 2; // per bush: food is scarce, so dodos compete for it
 
-// Sea and island
-export const sea = mesh(new THREE.CircleGeometry(220, 64), 0x2a9bc0, false);
+// ---- Biomes ----
+// Grassland in the middle, four biomes around it. Each has its own climate,
+// added on top of the island-wide weather (see effects() in weather.js):
+//   heat   0..1  hot all the time: moving and sun are tiring, thirst is worse
+//   cold   0..1  saps warmth all the time
+//   damp   0..1  slowly soaks dodos who aren't under cover
+//   thirst       how fast water runs out
+//   regrow       how fast berries come back
+//   shade        trees soften sun and wind, but it's harder to see far
+export const BIOMES = {
+  grass:   { label: 'Grassland', ground: 0x5fae45, heat: 0,   cold: 0,   damp: 0,   thirst: 1,   regrow: 1,   shade: 0,
+    trees: 8, tree: 'palm', bushes: 22, fruitful: 0.5, rocks: 8, ponds: 2, flowers: 60 },
+  forest:  { label: 'Forest',    ground: 0x3c7f37, heat: 0,   cold: 0,   damp: 0.1, thirst: 0.9, regrow: 1.1, shade: 1,
+    trees: 24, tree: 'pine', bushes: 20, fruitful: 0.5, rocks: 6, ponds: 1, flowers: 20 },
+  desert:  { label: 'Desert',    ground: 0xd9c07c, heat: 0.6, cold: 0,   damp: 0,   thirst: 1.8, regrow: 0.7, shade: 0,
+    trees: 3, tree: 'palm', bushes: 12, fruitful: 0.55, bush: 'cactus', rocks: 18, ponds: 1, flowers: 0 },
+  tundra:  { label: 'Tundra',    ground: 0xe6edf0, heat: 0,   cold: 0.4, damp: 0,   thirst: 0.8, regrow: 0.6, shade: 0,
+    trees: 10, tree: 'snowpine', bushes: 12, fruitful: 0.5, rocks: 12, ponds: 2, flowers: 0 },
+  wetland: { label: 'Wetland',   ground: 0x6c9a55, heat: 0,   cold: 0,   damp: 0.5, thirst: 0.6, regrow: 1.2, shade: 0,
+    trees: 6, tree: 'palm', bushes: 24, fruitful: 0.5, rocks: 4, ponds: 7, flowers: 40 },
+};
+export const BIOME_KEYS = Object.keys(BIOMES);
+const RING = ['forest', 'desert', 'tundra', 'wetland'];
+const INNER = 20; // radius of the central grassland
+export function biomeAt(x, z) {
+  const r = Math.hypot(x, z), a = Math.atan2(z, x);
+  if (r < INNER + 3 * Math.sin(a * 3)) return 'grass';
+  const wobble = 0.22 * Math.sin(r * 0.13) + 0.1 * Math.sin(a * 5);
+  return RING[Math.floor(((a + wobble + Math.PI * 2) % (Math.PI * 2)) / (Math.PI / 2)) % 4];
+}
+// The heart of each biome, where its colony starts.
+export const biomeCentre = b => {
+  if (b === 'grass') return { x: 0, z: 0 };
+  const a = (RING.indexOf(b) + 0.5) * Math.PI / 2;
+  return { x: Math.cos(a) * 40, z: Math.sin(a) * 40 };
+};
+
+// ---- Sea, sand and ground (coloured by biome) ----
+export const sea = mesh(new THREE.CircleGeometry(400, 64), 0x2a9bc0, false);
 sea.rotation.x = -Math.PI / 2; sea.position.y = -0.35;
 scene.add(sea);
-const sand = mesh(new THREE.CylinderGeometry(R + 2.6, R + 3.8, 1, 64), 0xe8cf86, false);
+const sand = mesh(new THREE.CylinderGeometry(R + 3, R + 4.5, 1, 96), 0xe8cf86, false);
 sand.position.y = -0.62; scene.add(sand);
-export const ground = mesh(new THREE.CylinderGeometry(R, R + 0.6, 0.6, 64, 1), 0x5fae45, false);
-ground.position.y = -0.3; scene.add(ground);
+const base = mesh(new THREE.CylinderGeometry(R, R + 0.6, 0.6, 96, 1), 0x5fae45, false);
+base.position.y = -0.3; scene.add(base);
+const groundGeo = new THREE.RingGeometry(0.01, R, 128, 48);
+{
+  const pos = groundGeo.attributes.position, col = [], c = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), z = -pos.getY(i); // the ring is rotated flat below, so its y becomes -z
+    c.setHex(BIOMES[biomeAt(x, z)].ground).offsetHSL(0, 0, (Math.random() - 0.5) * 0.04);
+    col.push(c.r, c.g, c.b);
+  }
+  groundGeo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+}
+export const ground = new THREE.Mesh(groundGeo, new THREE.MeshLambertMaterial({ vertexColors: true }));
+ground.rotation.x = -Math.PI / 2; ground.position.y = 0.002; ground.receiveShadow = true;
+scene.add(ground);
 
 // ---- Landmarks ----
-// Each thing: { id, kind, name, x, z, r } plus berry fields for bushes.
+// Each thing: { id, kind, name, x, z, r, biome } plus berry fields for bushes.
+// Trees of every look count as kind 'palm' (shade, shelter, branches).
 export const things = [];
 const counts = {};
-const label = { palm: 'Palm', bush: 'Bush', rock: 'Rock', pond: 'Pond' };
-function addThing(kind, x, z, r, extra = {}) {
-  counts[kind] = (counts[kind] || 0) + 1;
-  const t = { id: things.length, kind, x, z, r, name: label[kind] + ' ' + counts[kind], ...extra };
+const label = { palm: 'Palm', pine: 'Pine', snowpine: 'Pine', bush: 'Bush', cactus: 'Cactus', rock: 'Rock', pond: 'Pond' };
+function addThing(kind, x, z, r, extra = {}, look = kind) {
+  counts[look] = (counts[look] || 0) + 1;
+  const t = { id: things.length, kind, x, z, r, biome: biomeAt(x, z), name: label[look] + ' ' + counts[look], ...extra };
   things.push(t); return t;
 }
-function freeSpot(minR, maxR, r) {
-  for (let i = 0; i < 200; i++) {
-    const [x, z] = spot(minR, maxR);
-    if (dist(x, z, 0, 0) < 3) continue;
+// A free spot inside a biome.
+function freeSpot(biome, r) {
+  for (let i = 0; i < 400; i++) {
+    const a = rand(0, Math.PI * 2), d = Math.sqrt(Math.random()) * (R - 2.5);
+    const x = Math.cos(a) * d, z = Math.sin(a) * d;
+    if (biomeAt(x, z) !== biome) continue;
+    if (Math.hypot(x - biomeCentre(biome).x, z - biomeCentre(biome).z) < 3) continue;
     if (things.every(t => dist(x, z, t.x, t.z) > t.r + r + 1.4)) return [x, z];
   }
-  return spot(minR, maxR);
+  return null;
 }
 
-// Ponds
-for (const [x, z, r] of [[-3, 9, 2.4], [12, -10, 3]]) {
-  const pond = mesh(new THREE.CircleGeometry(r - 0.2, 28), 0x58c4e0, false);
-  pond.rotation.x = -Math.PI / 2; pond.position.set(x, 0.02, z); scene.add(pond);
-  addThing('pond', x, z, r);
-}
-
-// Palm trees
-function palm(x, z) {
+function tree(x, z, look) {
   const g = new THREE.Group();
-  const lean = rand(-0.25, 0.25);
-  for (let i = 0; i < 6; i++) {
-    const s = mesh(new THREE.CylinderGeometry(0.22 - i * 0.015, 0.28 - i * 0.015, 0.7, 7), i % 2 ? 0x9a6b3e : 0x8a5d34);
-    s.position.set(lean * i * 0.6, 0.35 + i * 0.65, 0); g.add(s);
-  }
-  const top = new THREE.Vector3(lean * 3.6, 4.2, 0);
-  for (let i = 0; i < 7; i++) {
-    const leaf = mesh(new THREE.ConeGeometry(0.35, 3, 4), 0x3f9a3a);
-    leaf.geometry.translate(0, 1.5, 0);
-    leaf.position.copy(top);
-    leaf.rotation.set(0, (i / 7) * Math.PI * 2, 0);
-    leaf.rotateX(Math.PI / 2 - 0.35);
-    leaf.scale.set(1, 1, 0.35);
-    g.add(leaf);
-  }
-  for (let i = 0; i < 3; i++) {
-    const nut = mesh(new THREE.SphereGeometry(0.22, 6, 5), 0x6b4423);
-    nut.position.set(top.x + Math.cos(i * 2) * 0.3, top.y - 0.2, Math.sin(i * 2) * 0.3); g.add(nut);
+  if (look === 'palm') {
+    const lean = rand(-0.25, 0.25);
+    for (let i = 0; i < 6; i++) {
+      const s = mesh(new THREE.CylinderGeometry(0.22 - i * 0.015, 0.28 - i * 0.015, 0.7, 7), i % 2 ? 0x9a6b3e : 0x8a5d34);
+      s.position.set(lean * i * 0.6, 0.35 + i * 0.65, 0); g.add(s);
+    }
+    const top = new THREE.Vector3(lean * 3.6, 4.2, 0);
+    for (let i = 0; i < 7; i++) {
+      const leaf = mesh(new THREE.ConeGeometry(0.35, 3, 4), 0x3f9a3a);
+      leaf.geometry.translate(0, 1.5, 0);
+      leaf.position.copy(top);
+      leaf.rotation.set(0, (i / 7) * Math.PI * 2, 0);
+      leaf.rotateX(Math.PI / 2 - 0.35);
+      leaf.scale.set(1, 1, 0.35);
+      g.add(leaf);
+    }
+    for (let i = 0; i < 3; i++) {
+      const nut = mesh(new THREE.SphereGeometry(0.22, 6, 5), 0x6b4423);
+      nut.position.set(top.x + Math.cos(i * 2) * 0.3, top.y - 0.2, Math.sin(i * 2) * 0.3); g.add(nut);
+    }
+  } else { // a pine, snow-tipped in the tundra
+    const trunk = mesh(new THREE.CylinderGeometry(0.2, 0.28, 1.4, 6), 0x6b4a2a); trunk.position.y = 0.7; g.add(trunk);
+    const h = rand(0.9, 1.25);
+    for (let i = 0; i < 3; i++) {
+      const c = mesh(new THREE.ConeGeometry(1.5 - i * 0.4, 1.6, 7), look === 'snowpine' && i === 2 ? 0xeef4f6 : 0x2f6b34);
+      c.position.y = 1.6 + i * 0.9; g.add(c);
+    }
+    g.scale.setScalar(h);
   }
   g.position.set(x, 0, z); g.rotation.y = rand(0, Math.PI * 2);
-  scene.add(g); addThing('palm', x, z, 0.9);
+  scene.add(g);
+  addThing('palm', x, z, 0.9, {}, look);
 }
-for (let i = 0; i < 14; i++) palm(...freeSpot(5, R - 2, 1.5));
 
-// Bushes: a third of them grow berries, which regrow slowly, so food is scarce
-// once the colony grows and the dodos compete for it.
-for (let i = 0; i < 30; i++) {
-  const [x, z] = freeSpot(3.5, R - 1.8, 1);
+function bush(x, z, fruitful, look) {
   const b = new THREE.Group();
-  for (let j = 0; j < 3; j++) {
-    const s = mesh(new THREE.IcosahedronGeometry(rand(0.5, 0.85), 0), [0x4fa04a, 0x5cb04e, 0x449040][j]);
-    s.position.set(rand(-0.4, 0.4), 0.4, rand(-0.4, 0.4)); b.add(s);
+  if (look === 'cactus') {
+    const body = mesh(new THREE.CylinderGeometry(0.3, 0.35, 1.6, 7), 0x5b8f4a); body.position.y = 0.8; b.add(body);
+    for (const s of [-1, 1]) { const arm = mesh(new THREE.CylinderGeometry(0.16, 0.18, 0.7, 6), 0x5b8f4a); arm.position.set(s * 0.42, 1.0, 0); b.add(arm); }
+  } else {
+    for (let j = 0; j < 3; j++) {
+      const s = mesh(new THREE.IcosahedronGeometry(rand(0.5, 0.85), 0), [0x4fa04a, 0x5cb04e, 0x449040][j]);
+      s.position.set(rand(-0.4, 0.4), 0.4, rand(-0.4, 0.4)); b.add(s);
+    }
   }
-  const fruitful = i % 3 === 0;
   const berryMeshes = [];
   if (fruitful) for (let j = 0; j < MAX_BERRIES; j++) {
     const a = j * 2.1 + rand(0, 0.5);
-    const berry = mesh(new THREE.SphereGeometry(0.16, 6, 5), 0xd2234a);
-    berry.position.set(Math.cos(a) * 0.62, 0.75 + j * 0.12, Math.sin(a) * 0.62); b.add(berry); berryMeshes.push(berry);
+    const berry = mesh(new THREE.SphereGeometry(0.16, 6, 5), look === 'cactus' ? 0xe0457b : 0xd2234a);
+    berry.position.set(Math.cos(a) * (look === 'cactus' ? 0.35 : 0.62), (look === 'cactus' ? 1.5 : 0.75) + j * 0.12, Math.sin(a) * (look === 'cactus' ? 0.35 : 0.62));
+    b.add(berry); berryMeshes.push(berry);
   }
   b.position.set(x, 0, z); scene.add(b);
-  addThing('bush', x, z, 1, { fruitful, berries: fruitful ? 1 + (i % 2) : 0, rate: rand(28, 50), timer: 0, berryMeshes });
-}
-for (let i = 0; i < 18; i++) {
-  const [x, z] = freeSpot(4, R - 1.5, 0.8);
-  const r = mesh(new THREE.DodecahedronGeometry(rand(0.4, 0.9), 0), 0x9aa3a6);
-  r.position.set(x, 0.1, z); r.rotation.set(rand(0, 3), rand(0, 3), 0); r.scale.y = 0.7;
-  scene.add(r); addThing('rock', x, z, 0.9);
-}
-const flowerCols = [0xffffff, 0xffd34e, 0xff7aa8, 0xe2562f];
-for (let i = 0; i < 130; i++) {
-  const [x, z] = spot(2, R - 0.8);
-  const f = mesh(new THREE.SphereGeometry(0.12, 5, 4), flowerCols[i % 4], false);
-  f.position.set(x, 0.12, z); scene.add(f);
+  addThing('bush', x, z, 1, { fruitful, berries: fruitful ? 1 + ((Math.random() * 2) | 0) : 0, rate: rand(28, 50), timer: 0, berryMeshes }, look);
 }
 
-// ---- Exploration grid (cells the dodo can mark as seen) ----
-export const CELL = 2;
+const pondColor = { tundra: 0xb8dcea, desert: 0x5fc8d8 };
+for (const b of BIOME_KEYS) {
+  const B = BIOMES[b];
+  for (let i = 0; i < B.ponds; i++) {
+    const r = b === 'wetland' ? rand(1.6, 2.8) : rand(2.2, 3);
+    const p = freeSpot(b, r + 1); if (!p) continue;
+    const m = mesh(new THREE.CircleGeometry(r - 0.2, 28), pondColor[b] || 0x58c4e0, false);
+    m.rotation.x = -Math.PI / 2; m.position.set(p[0], 0.02, p[1]); scene.add(m);
+    addThing('pond', p[0], p[1], r);
+  }
+  for (let i = 0; i < B.trees; i++) { const p = freeSpot(b, 1.5); if (p) tree(p[0], p[1], B.tree); }
+  for (let i = 0; i < B.bushes; i++) { const p = freeSpot(b, 1); if (p) bush(p[0], p[1], Math.random() < B.fruitful, B.bush || 'bush'); }
+  for (let i = 0; i < B.rocks; i++) {
+    const p = freeSpot(b, 0.8); if (!p) continue;
+    const r = mesh(new THREE.DodecahedronGeometry(rand(0.4, 0.9), 0), b === 'desert' ? 0xb89a72 : 0x9aa3a6);
+    r.position.set(p[0], 0.1, p[1]); r.rotation.set(rand(0, 3), rand(0, 3), 0); r.scale.y = 0.7;
+    scene.add(r); addThing('rock', p[0], p[1], 0.9);
+  }
+}
+const flowerCols = [0xffffff, 0xffd34e, 0xff7aa8, 0xe2562f];
+for (const b of BIOME_KEYS) for (let i = 0; i < BIOMES[b].flowers; i++) {
+  const p = freeSpot(b, 0.1); if (!p) continue;
+  const f = mesh(new THREE.SphereGeometry(0.12, 5, 4), flowerCols[i % 4], false);
+  f.position.set(p[0], 0.12, p[1]); scene.add(f);
+}
+
+// ---- Spatial index: landmarks bucketed by 6 m squares, so lookups stay local ----
+const B = 6, buckets = new Map();
+const bkey = (ix, iz) => ix * 1000 + iz;
+for (const t of things) {
+  const k = bkey(Math.floor(t.x / B), Math.floor(t.z / B));
+  if (!buckets.has(k)) buckets.set(k, []);
+  buckets.get(k).push(t);
+}
+// Landmarks within `r` of (x, z) (roughly: callers check exact distances).
+export function thingsNear(x, z, r) {
+  const out = [], x0 = Math.floor((x - r - 3) / B), x1 = Math.floor((x + r + 3) / B), z0 = Math.floor((z - r - 3) / B), z1 = Math.floor((z + r + 3) / B);
+  for (let ix = x0; ix <= x1; ix++) for (let iz = z0; iz <= z1; iz++) { const a = buckets.get(bkey(ix, iz)); if (a) out.push(...a); }
+  return out;
+}
+
+// ---- Exploration grid (cells a dodo can mark as seen) ----
+export const CELL = 3;
 export const cells = [];
+export const cellGrid = new Map(); // bkey(ix, iz) -> cell
 for (let x = -R; x <= R; x += CELL) for (let z = -R; z <= R; z += CELL)
-  if (Math.hypot(x, z) < R - 0.8) cells.push({ x, z, k: x + ',' + z });
+  if (Math.hypot(x, z) < R - 0.8) { const c = { x, z, k: x + ',' + z }; cells.push(c); cellGrid.set(bkey(Math.round(x / CELL), Math.round(z / CELL)), c); }
+// Cells within `r` of (x, z).
+export function cellsNear(x, z, r) {
+  const out = [];
+  for (let ix = Math.floor((x - r) / CELL); ix <= Math.ceil((x + r) / CELL); ix++)
+    for (let iz = Math.floor((z - r) / CELL); iz <= Math.ceil((z + r) / CELL); iz++) {
+      const c = cellGrid.get(bkey(ix, iz));
+      if (c && dist(c.x, c.z, x, z) < r) out.push(c);
+    }
+  return out;
+}
 
 // ---- Walkability ----
 export function blocked(x, z) {
   if (Math.hypot(x, z) > R - 1) return true;
-  return things.some(o => dist(x, z, o.x, o.z) < o.r + 0.45);
+  for (let ix = Math.floor(x / B) - 1; ix <= Math.floor(x / B) + 1; ix++) for (let iz = Math.floor(z / B) - 1; iz <= Math.floor(z / B) + 1; iz++) {
+    const list = buckets.get(bkey(ix, iz));
+    if (list) for (const o of list) if (dist(x, z, o.x, o.z) < o.r + 0.45) return true;
+  }
+  return false;
 }
 export function freeNear(x, z) {
   if (!blocked(x, z)) return { x, z };
-  for (let r = 0.5; r < 6; r += 0.5) for (let a = 0; a < 6.28; a += 0.5) {
+  for (let r = 0.5; r < 8; r += 0.5) for (let a = 0; a < 6.28; a += 0.5) {
     const nx = x + Math.cos(a) * r, nz = z + Math.sin(a) * r;
     if (!blocked(nx, nz)) return { x: nx, z: nz };
   }
   return { x: 0, z: 0 };
 }
 
-// ---- World simulation: berries regrow ----
-// `regrow` speeds up or slows down regrowth (weather).
+// ---- World simulation: berries regrow (by biome; `regrow` is the weather's effect) ----
 export function updateWorld(dt, regrow = 1) {
   for (const t of things) if (t.fruitful && t.berries < MAX_BERRIES) {
-    t.timer += dt * regrow;
+    t.timer += dt * regrow * BIOMES[t.biome].regrow;
     if (t.timer > t.rate) { t.berries++; t.timer = 0; }
   }
   for (const t of things) if (t.berryMeshes) t.berryMeshes.forEach((m, i) => m.visible = i < t.berries);

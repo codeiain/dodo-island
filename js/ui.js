@@ -1,12 +1,12 @@
 // The panels: the colony (roster, evolution chart, news) and the selected dodo's mind.
 import { esc, avg } from './util.js';
 import { sim, events } from './state.js';
-import { R, things, cells, CELL } from './world.js';
+import { R, things, cells, CELL, BIOMES, biomeAt } from './world.js';
 import { explored } from './memory.js';
 import { weather, KINDS, sheltered } from './weather.js';
 import { shelters, fires, powers } from './crafts.js';
 import { TRAITS, norm } from './genes.js';
-import { age, averageTraits } from './colony.js';
+import { age, averageTraits, colonyOf, membersOf } from './colony.js';
 import { SKILLS } from './behaviour.js';
 import { days, dayNumber, clockLabel } from './daynight.js';
 
@@ -19,8 +19,8 @@ if (innerWidth > 900) { $('mind').open = true; $('colonyPanel').open = true; }
 let rosterKey = '';
 function renderColony() {
   const s = sim.stats;
-  $('pop').textContent = `${sim.colony.length} dodo${sim.colony.length === 1 ? '' : 's'}, ${sim.eggs.length} egg${sim.eggs.length === 1 ? '' : 's'}. `
-    + `Generation ${s.maxGen} reached. ${s.born} hatched, ${s.starved} starved, ${s.old} died of old age`
+  $('pop').textContent = `${sim.colony.length} dodo${sim.colony.length === 1 ? '' : 's'} in ${sim.colonies.length} colonies, ${sim.eggs.length} egg${sim.eggs.length === 1 ? '' : 's'}. `
+    + `Generation ${s.maxGen} reached. ${s.born} hatched, ${s.starved} starved, ${s.thirst || 0} died of thirst, ${s.old} died of old age`
     + (s.newcomers ? `, ${s.newcomers} newcomer${s.newcomers > 1 ? 's' : ''}` : '') + '. '
     + `Huts: ${s.huts} built, ${shelters.filter(h => h.tier >= 1).length} standing (best tier ${s.maxTier || (s.huts ? 1 : 0)}), ${shelters.filter(h => h.tier < 1).length} being built. `
     + `Best tool: ${s.bestTool ? `${s.bestTool.name} (${s.bestTool.q.toFixed(2)}, by ${s.bestTool.by})` : 'none yet'}. `
@@ -32,20 +32,28 @@ function renderColony() {
   const key = sim.colony.map(d => d.id).join() + '|' + (sim.selected && sim.selected.id);
   if (key !== rosterKey) {
     rosterKey = key;
-    $('roster').innerHTML = sim.colony.map(d => `<button role="listitem" data-id="${d.id}" aria-pressed="${d === sim.selected}">
+    // Grouped by colony, each under a heading with its size.
+    $('roster').innerHTML = sim.colonies.map(c => {
+      const ds = membersOf(c);
+      return `<h3 class="col" style="border-color:${hsl(c.hue)}">${esc(c.name)} · ${ds.length}</h3>` + ds.map(d => `<button role="listitem" data-id="${d.id}" aria-pressed="${d === sim.selected}">
       <span class="sw" style="background:${hsl(d.genes.hue)}"></span>
       <span>${esc(d.name)}<small data-k="info"></small></span>
-      <span class="mini"><i data-k="food" style="background:#f2a43a"></i><i data-k="energy" style="background:#4aa3c7"></i></span></button>`).join('');
+      <span class="mini"><i data-k="food" style="background:#f2a43a"></i><i data-k="energy" style="background:#4aa3c7"></i><i data-k="water" style="background:#3c8fd6"></i></span></button>`).join('');
+    }).join('');
   }
-  for (const btn of $('roster').children) {
+  for (const btn of $('roster').querySelectorAll('button')) {
     const d = sim.colony.find(x => x.id === +btn.dataset.id);
     if (!d) continue;
     btn.querySelector('[data-k=info]').textContent = `gen ${d.gen} · ${days(age(d)).toFixed(1)} days` + (d.children ? ` · ${d.children} egg${d.children > 1 ? 's' : ''}` : '');
     btn.querySelector('[data-k=food]').style.width = d.food + '%';
     btn.querySelector('[data-k=energy]').style.width = d.energy + '%';
+    btn.querySelector('[data-k=water]').style.width = d.water + '%';
   }
 
-  const now = averageTraits(sim.colony), f = sim.founders || now;
+  // Traits and chart for the colony of the dodo you're following.
+  const col = sim.selected ? colonyOf(sim.selected) : sim.colonies[0];
+  $('evoTitle').textContent = 'Evolution: ' + (col ? col.name : '');
+  const now = averageTraits(col ? membersOf(col) : sim.colony), f = sim.founders || now;
   $('traits').innerHTML = Object.entries(TRAITS).map(([k, t]) =>
     `<li style="color:${COLORS[k]}"><b>${t.label} ${now[k] == null ? '–' : now[k].toFixed(2)}</b> <span style="color:#16323a">(founders ${f[k].toFixed(2)}): ${t.help}</span></li>`).join('');
   $('news').innerHTML = events.map(e => `<li>Day ${dayNumber(e.t)}: ${esc(e.msg)}</li>`).join('') || '<li>Nothing yet</li>';
@@ -56,7 +64,8 @@ function renderColony() {
 const COLORS = { speed: '#e2562f', sight: '#2f86ad', metabolism: '#c27a12', size: '#6b4fc0', beak: '#2f8f5b', brain: '#c2397a' };
 const ex = $('evo').getContext('2d');
 function drawEvolution() {
-  const W = 560, H = 260, P = { l: 10, r: 110, t: 14, b: 26 }, h = sim.history;
+  const col = sim.selected ? colonyOf(sim.selected) : sim.colonies[0];
+  const W = 560, H = 260, P = { l: 10, r: 110, t: 14, b: 26 }, h = sim.history.filter(p => !col || p.colony === col.id);
   ex.clearRect(0, 0, W, H);
   ex.font = '500 20px Fredoka, sans-serif'; ex.textBaseline = 'middle';
   if (h.length < 2) { ex.fillStyle = '#16323a'; ex.fillText('Trait averages appear here over time', P.l + 6, H / 2); return; }
@@ -81,12 +90,12 @@ function drawEvolution() {
 }
 
 // ---- Selected dodo's mind ----
-const doingText = { fruit: 'going for fruit', heard: 'investigating a noise', bush: 'foraging', explore: 'exploring', wander: 'wandering',
+const doingText = { drink: 'going for a drink', fruit: 'going for fruit', heard: 'investigating a noise', bush: 'foraging', explore: 'exploring', wander: 'wandering',
   sleep: 'getting ready for a nap', idle: 'looking around', call: 'coming to you', pet: 'enjoying a pat', mate: 'looking for love', court: 'courting',
   shelter: 'heading for shelter', teach: 'going to teach someone', lesson: 'being taught', huddle: 'going to keep warm', stoke: 'bringing fuel to the fire', gather: 'fetching something', crack: 'going for a coconut', build: 'carrying building material', combine: 'tinkering', harvest: 'going for branches', strip: 'going for fibre', work: 'going to improve a hut',
   fight: 'squaring up to a rival', brawl: 'fighting' };
 const weatherWord = { rain: 'rain', storm: 'storm', heat: 'heat', cold: 'cold' };
-const atText = { fruit: 'eating fruit', bush: 'checking a bush', sleep: 'napping', explore: 'sniffing around', wander: 'pecking at seeds', mate: 'courting',
+const atText = { drink: 'drinking', fruit: 'eating fruit', bush: 'checking a bush', sleep: 'napping', explore: 'sniffing around', wander: 'pecking at seeds', mate: 'courting',
   shelter: 'sheltering', teach: 'teaching', huddle: 'huddling to keep warm', stoke: 'feeding the fire', gather: 'picking something up', crack: 'cracking a coconut', build: 'building', fight: 'fighting', combine: 'tinkering', harvest: 'getting branches', strip: 'stripping fibre', work: 'improving a hut' };
 
 function renderMind(d) {
@@ -98,11 +107,11 @@ function renderMind(d) {
     + Object.entries(TRAITS).map(([k, t]) => `${t.label} ${g[k].toFixed(2)}`).join(', ') + '. '
     + `Beak practice ${Math.round(d.practice * 100)}%. ` + (d.carry ? `Holding a ${d.carry.name} (` + Object.entries(powers(d.carry)).map(([k, v]) => `${k} ${v.toFixed(2)}`).join(', ') + ').' : 'Beak empty.');
   $('status').innerHTML = esc(d.name) + ' is <b>' + (!a ? 'thinking' : d.phase === 'do' && atText[a.type] ? atText[a.type] : doingText[a.type]) + '</b>'
-    + (d.starving ? ' · starving!' : d.food < 25 ? ' · hungry' : '') + (d.energy < 25 ? ' · tired' : '')
+    + (d.starving ? ' · starving!' : d.food < 25 ? ' · hungry' : '') + (d.parched ? ' · parched!' : d.water < 25 ? ' · thirsty' : '') + (d.energy < 25 ? ' · tired' : '')
     + (d.chilled ? ' · freezing!' : d.warmth < 0.5 ? ' · cold' : '') + (d.wet > 0.5 ? ' · soaked' : '')
     + (weather.kind !== 'sunny' ? (sheltered(d) ? ' · sheltered' : ' · out in the ' + weatherWord[weather.kind]) : '');
   $('thought').textContent = d.thought;
-  $('food').style.width = d.food + '%'; $('energy').style.width = d.energy + '%';
+  $('food').style.width = d.food + '%'; $('energy').style.width = d.energy + '%'; $('water').style.width = d.water + '%';
   $('warmth').style.width = d.warmth * 100 + '%'; $('wet').style.width = d.wet * 100 + '%';
   const ks = [...m.known.values()];
   const bushes = ks.filter(k => k.t.kind === 'bush');
@@ -110,6 +119,7 @@ function renderMind(d) {
   const huts = shelters.filter(h => m.huts.has(h.id));
   const facts = [
     `Explored ${Math.round(explored(d) * 100)}% of the island`,
+    `Lives in the ${colonyOf(d).name}, now in the ${BIOMES[biomeAt(d.x, d.z)].label.toLowerCase()}`,
     `Knows ${ks.length} of ${things.length} landmarks`,
     `Berry bushes found: ${bushes.filter(k => k.fruitful).length} (checked ${bushes.filter(k => k.visits).length} of ${bushes.length} bushes seen)`,
     palmQ && openQ ? `Palm-shade naps are ${(palmQ / openQ).toFixed(1)}× more restful`
@@ -137,15 +147,22 @@ function renderMind(d) {
 }
 
 const mx = $('map').getContext('2d');
+// Each map cell's biome colour, and a darkened version for fog.
+for (const c of cells) {
+  const hex = BIOMES[biomeAt(c.x, c.z)].ground, r = hex >> 16, g = (hex >> 8) & 255, b = hex & 255;
+  c.color = `rgb(${r},${g},${b})`; c.fog = `rgb(${r * 0.3 | 0},${g * 0.3 | 0},${b * 0.35 | 0})`;
+}
 function drawMap(d) {
   const W = 300, sc = W / ((R + 2) * 2), P = (x, z) => [W / 2 + x * sc, W / 2 + z * sc], m = d.mem;
   mx.clearRect(0, 0, W, W);
   mx.fillStyle = '#2a9bc0'; mx.fillRect(0, 0, W, W);
   mx.fillStyle = '#e8cf86'; mx.beginPath(); mx.arc(W / 2, W / 2, (R + 1.5) * sc, 0, 7); mx.fill();
-  mx.fillStyle = '#5fae45'; mx.beginPath(); mx.arc(W / 2, W / 2, R * sc, 0, 7); mx.fill();
-  // Fog over cells this dodo hasn't seen
-  mx.fillStyle = 'rgba(30,40,50,.78)';
-  for (const c of cells) if (!m.seen.has(c.k)) { const [px, pz] = P(c.x - CELL / 2, c.z - CELL / 2); mx.fillRect(px - .5, pz - .5, CELL * sc + 1, CELL * sc + 1); }
+  // Biomes, then fog over cells this dodo hasn't seen
+  for (const c of cells) {
+    const [px, pz] = P(c.x - CELL / 2, c.z - CELL / 2);
+    mx.fillStyle = m.seen.has(c.k) ? c.color : c.fog;
+    mx.fillRect(px - .5, pz - .5, CELL * sc + 1, CELL * sc + 1);
+  }
   for (const k of m.known.values()) {
     const t = k.t, [px, pz] = P(t.x, t.z);
     mx.beginPath();

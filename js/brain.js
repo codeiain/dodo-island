@@ -23,7 +23,7 @@
 //   f, q  network features and value
 import { rand, spot, dist, avg } from './util.js';
 import { sim } from './state.js';
-import { R, cells, freeNear, MAX_BERRIES } from './world.js';
+import { R, cells, freeNear, MAX_BERRIES, BIOMES, biomeAt } from './world.js';
 import { explored, avoided } from './memory.js';
 import { TYPES, N_FEATURES, WEATHER_INPUTS, exploreRate } from './learner.js';
 import { weather, sheltered, shelterLevel, effects } from './weather.js';
@@ -235,6 +235,13 @@ export function options(d) {
     .sort((a, b) => dist(a.x, a.z, d.x, d.z) - dist(b.x, b.z, d.x, d.z)).slice(0, 2)
     .forEach(o => opts.push({ type: 'fight', ref: o, x: o.x, z: o.z, stop: 1.2, prize: busyAtBush(o) ? 'food' : 'item',
       why: busyAtBush(o) ? `${o.name} is eating at ${o.act.ref.t.name}. Chase them off!` : `${o.name} has a ${o.carry.name}. I want it.` }));
+  // Water: the nearest pond he knows of.
+  let pond = null;
+  for (const k of d.mem.known.values()) if (k.t.kind === 'pond' && !avoided(d, k.t) && (!pond || dist(k.t.x, k.t.z, d.x, d.z) < dist(pond.x, pond.z, d.x, d.z))) pond = k.t;
+  if (pond) {
+    const a = Math.atan2(d.z - pond.z, d.x - pond.x), at = freeNear(pond.x + Math.cos(a) * (pond.r + 0.6), pond.z + Math.sin(a) * (pond.r + 0.6));
+    opts.push({ type: 'drink', ref: pond, x: at.x, z: at.z, stop: 0.6, run: d.water < 20, why: d.water < 40 ? `So thirsty. Off to ${pond.name}.` : `A drink at ${pond.name}.` });
+  }
   opts.push({ type: 'idle', x: null, dur: rand(2, 4), why: 'Just looking around.' });
   return opts;
 }
@@ -273,14 +280,19 @@ function features(d, o) {
   f[i++] = rival ? rival.energy / 100 : 0;
   f[i++] = rec && rec.lost > rec.won ? 1 : 0;
   f[i++] = rival && o.prize === 'food' ? 1 : 0;
+  const other = o.type === 'fight' || o.type === 'mate' || o.type === 'teach' || (o.type === 'huddle' && !o.fire) ? o.ref : null;
   f[i++] = d.warmth;
   f[i++] = d.wet;
   f[i++] = daylight();
   f[i++] = sunHeight();
   f[i++] = d.longing;
-  const other = o.type === 'fight' || o.type === 'mate' || o.type === 'teach' || (o.type === 'huddle' && !o.fire) ? o.ref : null;
+  f[i++] = d.water / 100;
+  f[i++] = other && other.colony === d.colony ? 1 : 0;              // same colony?
+  const bio = BIOMES[biomeAt(d.x, d.z)];
+  f[i++] = bio.heat; f[i++] = bio.cold; f[i++] = bio.damp;
   f[i++] = other && kin(d, other) ? 1 : 0;                                       // family?
   f[i++] = (o.type === 'huddle' && o.fire) || o.type === 'stoke' ? Math.min(1, o.ref.fuel / 300) : 0; // how lively the fire is
+  if (i !== N_FEATURES) throw new Error(`features() filled ${i} inputs but N_FEATURES is ${N_FEATURES}`);
   return f;
 }
 
@@ -299,6 +311,7 @@ function label(o) {
   if (o.type === 'huddle') return o.fire ? 'Sit by the fire' : 'Huddle with ' + o.ref.name;
   if (o.type === 'stoke') return 'Feed the fire';
   if (o.type === 'teach') return 'Teach ' + o.ref.name;
+  if (o.type === 'drink') return 'Drink at ' + o.ref.name;
   if (o.type === 'fight') return (o.prize === 'food' ? 'Chase off ' : 'Rob ') + o.ref.name;
   if (o.type === 'build') return o.ref ? (o.ref.tier >= 1 ? 'Stock or repair a hut' : 'Add to a hut') : 'Start a hut';
   return names[o.type];

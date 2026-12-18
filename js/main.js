@@ -37,8 +37,8 @@ function update(dt) {
   newcomers();
   if (sim.time >= nextSample) {
     nextSample = sim.time + SAMPLE_EVERY;
-    sim.history.push({ t: sim.time, ...averageTraits(sim.colony) });
-    if (sim.history.length > 400) sim.history.splice(0, sim.history.length - 400);
+    for (const c of sim.colonies) sim.history.push({ t: sim.time, colony: c.id, ...averageTraits(sim.colony.filter(d => d.colony === c.id)) });
+    if (sim.history.length > 2000) sim.history.splice(0, sim.history.length - 2000);
   }
 }
 

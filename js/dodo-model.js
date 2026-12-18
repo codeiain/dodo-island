@@ -110,6 +110,8 @@ export function pose(d, dt, speed, grown) {
     headPitch = Math.max(0, Math.sin(t * (an === 'eat' ? 10 : 9))) * 1.0; crouch = 0.1;
   } else if (an === 'sleep') {
     crouch = 0.35; headPitch = 0.6;
+  } else if (an === 'fight') {
+    bob = Math.abs(Math.sin(t * 11)) * 0.3; wingFlap = Math.sin(t * 40); headPitch = 0.35 + Math.sin(t * 13) * 0.35;
   } else if (an === 'hop' || an === 'court') {
     bob = Math.abs(Math.sin(t * (an === 'court' ? 5 : 8))) * (an === 'court' ? 0.25 : 0.5);
     wingFlap = Math.sin(t * 35) * 0.8;

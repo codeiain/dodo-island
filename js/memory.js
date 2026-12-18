@@ -16,6 +16,7 @@ export function newMemory() {
     ateFruit: 0,
     avoid: new Map(), // target object -> time until which it's given up on
     huts: new Set(),  // ids of huts he has seen
+    rivals: new Map(), // dodo id -> { won, lost }: fights with that dodo
   };
 }
 

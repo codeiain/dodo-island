@@ -2,14 +2,14 @@
 // body's needs, and death. Every function works on one dodo `d`.
 import { rand, dist } from './util.js';
 import { sim, note, CAP, MATE_COOLDOWN, STARVE_LIMIT } from './state.js';
-import { things, blocked } from './world.js';
+import { things, blocked, MAX_BERRIES } from './world.js';
 import { learn, perceive, avoid } from './memory.js';
-import { choose } from './brain.js';
-import { record, reward, lifeEnded, REWARD } from './learner.js';
+import { choose, busyAtBush } from './brain.js';
+import { record, reward, lifeEnded, study, REWARD } from './learner.js';
 import { eatFruit } from './fruit.js';
 import { effects } from './weather.js';
 import { addItem, takeItem, onGround, shelters, startShelter, addMaterial, inShelter } from './crafts.js';
-import { canMate, layEgg, removeDodo, age } from './colony.js';
+import { canMate, layEgg, removeDodo, age, grown } from './colony.js';
 
 export function start(d, o) {
   d.act = o; o.t0 = sim.time; d.phase = 'go'; d.pt = 0; d.side = Math.random() < 0.5 ? 1 : -1;
@@ -123,7 +123,46 @@ function build(d, a) {
   finish(d);
 }
 
+// ---- Fighting ----
+// Strength: mostly size, then how rested he is, less if still hurt, plus luck.
+const power = x => x.genes.size * (0.5 + x.energy / 200) * (x.hurtUntil > sim.time ? 0.7 : 1) * rand(0.6, 1.4);
+function tally(a, b, aWon) {
+  const ra = a.mem.rivals.get(b.id) || { won: 0, lost: 0 }, rb = b.mem.rivals.get(a.id) || { won: 0, lost: 0 };
+  ra[aWon ? 'won' : 'lost']++; rb[aWon ? 'lost' : 'won']++;
+  a.mem.rivals.set(b.id, ra); b.mem.rivals.set(a.id, rb);
+  a.fights[aWon ? 'won' : 'lost']++; b.fights[aWon ? 'lost' : 'won']++;
+}
+function brawl(d, a) {
+  d.anim = 'fight';
+  const o = a.ref;
+  if (!sim.colony.includes(o)) { finish(d); return; }
+  if (d.pt < 1.5) return;
+  sim.stats.fights++;
+  const won = power(d) > power(o), winner = won ? d : o, loser = won ? o : d;
+  winner.energy = Math.max(0, winner.energy - 5); reward(winner, REWARD.brawl);
+  loser.energy = Math.max(0, loser.energy - 15); loser.hurtUntil = sim.time + 30; reward(loser, REWARD.beaten);
+  tally(d, o, won);
+  if (a.prize === 'food') {
+    // The loser is driven off: the defender leaves its bush, or the attacker gives up on it.
+    if (won) { const k = o.act && o.act.prev; if (k) avoid(o, k, 40); note(`${d.name} chased ${o.name} off ${a.bush}`); }
+    else avoid(d, o, 60);
+  } else if (won && o.carry) { dropCarry(d); d.carry = o.carry; o.carry = null; }
+  else if (!won) avoid(d, o, 60);
+  learn(loser, `${winner.name} beat me in a fight. Better steer clear.`);
+  learn(winner, `Won a fight against ${loser.name}`);
+  d.thought = won ? (a.prize === 'food' ? `Ha! ${a.bush} is mine now.` : `Got ${o.name}'s ${d.carry}!`) : `Ow. ${o.name} is too strong for me.`;
+  o.thought = won ? `Ow. ${d.name} drove me off.` : `I saw off ${d.name}!`;
+  finish(d); if (o.act && o.act.type === 'brawl') o.act = null;
+}
+
 function arrive(d, a) {
+  if (a.type === 'fight') {
+    const o = a.ref;
+    if (!sim.colony.includes(o) || (a.prize === 'food' ? !busyAtBush(o) : !o.carry)) { d.thought = 'Never mind.'; finish(d); return; }
+    if (a.prize === 'food') a.bush = o.act.ref.t.name;
+    // The rival has to stand and fight.
+    start(o, { type: 'brawl', x: null, lock: true, ref: d, prev: o.act && o.act.ref, why: `${d.name} is attacking me!` });
+  }
   if (a.type === 'heard') {
     const f = sim.fruit.find(f => dist(f.position.x, f.position.z, d.x, d.z) < 2.5);
     if (f) { f.userData.seenBy.add(d.id); start(d, { type: 'fruit', ref: f, x: f.position.x, z: f.position.z, stop: 0.85, why: 'Fruit! Just as I hoped.' }); }
@@ -153,12 +192,17 @@ function arrive(d, a) {
 function forage(d, a) {
   const k = a.ref, t = k.t;
   dropCarry(d);
+  // One dodo per bush: if someone's already eating here, he can't just join in.
+  if (!a.checked && d.pt < 0.1) {
+    const occ = sim.colony.find(o => o !== d && busyAtBush(o) && o.act.ref.t === t && o.pt > d.pt);
+    if (occ) { d.thought = `${occ.name} is already eating at ${t.name}!`; finish(d); return; }
+  }
   if (!a.checked) {
     d.anim = 'peck';
     if (d.pt < 1.2) return;
     a.checked = true; a.ate = 0;
     const b = t.berries;
-    if (k.fruitful && b < 3) {
+    if (k.fruitful && b < MAX_BERRIES) {
       const grown = b - k.left, gap = sim.time - k.last;
       if (grown > 0) {
         const old = k.rate; k.rate += 0.5 * (gap / grown - k.rate);
@@ -241,6 +285,8 @@ function doing(d, a, dt) {
   else if (a.type === 'gather') gather(d, a);
   else if (a.type === 'crack') crack(d, a);
   else if (a.type === 'build') build(d, a);
+  else if (a.type === 'fight') brawl(d, a);
+  else if (a.type === 'brawl') { d.anim = 'fight'; if (d.pt > 3) finish(d); } // the attacker settles it; this is a safety net
   else if (a.type === 'pet') { d.anim = 'hop'; if (d.pt > 1.6) finish(d); }
   else { d.anim = a.type === 'call' ? 'hop' : 'peck'; if (d.pt > 1.6) finish(d); }
 }
@@ -272,12 +318,15 @@ export function updateDodo(d, dt) {
     reward(d, REWARD.collapse);
     start(d, { type: 'sleep', x: null, lock: true, why: 'Too tired… can\'t… walk…' });
   }
-  if (d.food < 15) reward(d, -REWARD.hungerPain * dt);
+  reward(d, REWARD.alive * dt);
+  if (d.food < 30) reward(d, -REWARD.hungerPain * (1 - d.food / 30) * dt);
+  if (d.energy < 20 && !sleeping) reward(d, -REWARD.tiredPain * (1 - d.energy / 20) * dt);
   d.starving = d.food === 0 ? d.starving + dt : 0;
   if (d.starving > STARVE_LIMIT * g.size) { die(d, 'starved'); return; }
   if (age(d) > d.lifespan) { die(d, 'old'); return; }
 
   perceive(d);
+  if (sim.time >= d.studyAt) { d.studyAt = sim.time + 2; study(d); }
   if (!d.act) think(d);
 
   const b = d.act;
@@ -286,6 +335,11 @@ export function updateDodo(d, dt) {
   if (b.x == null) { d.phase = 'do'; arrive(d, b); return; }
   if (b.type === 'fruit' && !b.ref.parent) { finish(d); return; }
   if ((b.type === 'gather' || b.type === 'crack') && !onGround(b.ref)) { finish(d); return; }
+  if (b.type === 'fight') { // rival moves, so follow; give up if the prize is gone
+    const o = b.ref;
+    if (!sim.colony.includes(o) || (b.prize === 'food' ? !busyAtBush(o) : !o.carry)) { d.thought = 'Never mind, they\'re done.'; finish(d); return; }
+    b.x = o.x; b.z = o.z;
+  }
   if (b.type === 'mate') { // partner moves, so follow; give up if they're no longer available
     if (!sim.colony.includes(b.ref) || !canMate(b.ref)) { d.thought = `${b.ref.name} has other things on their mind.`; finish(d); return; }
     b.x = b.ref.x; b.z = b.ref.z;
@@ -301,7 +355,7 @@ export function updateDodo(d, dt) {
     d.thought = 'Can\'t get there from here. I\'ll try something else.';
     finish(d); return;
   }
-  stepToward(d, b.x, b.z, (b.run ? 3.2 : 1.6) * g.speed, dt);
+  stepToward(d, b.x, b.z, (b.run ? 3.2 : 1.6) * g.speed * (d.hurtUntil > sim.time ? 0.7 : 1), dt);
   d.anim = b.run ? 'run' : 'walk';
   if (sim.time - b.t0 > 40) finish(d);
 }

@@ -21,7 +21,7 @@ function renderColony() {
     + `Generation ${s.maxGen} reached. ${s.born} hatched, ${s.starved} starved, ${s.old} died of old age`
     + (s.newcomers ? `, ${s.newcomers} newcomer${s.newcomers > 1 ? 's' : ''}` : '') + '. '
     + `Huts: ${s.huts} built, ${shelters.filter(h => h.done).length} standing, ${shelters.filter(h => !h.done).length} being built. `
-    + `Coconuts cracked: ${s.cracked} (${s.stoneCracks} with a stone).`;
+    + `Coconuts cracked: ${s.cracked} (${s.stoneCracks} with a stone). Fights: ${s.fights}.`;
 
   // Rebuild the roster only when its members change, so buttons keep focus.
   const key = sim.colony.map(d => d.id).join() + '|' + (sim.selected && sim.selected.id);
@@ -78,10 +78,11 @@ function drawEvolution() {
 // ---- Selected dodo's mind ----
 const doingText = { fruit: 'going for fruit', heard: 'investigating a noise', bush: 'foraging', explore: 'exploring', wander: 'wandering',
   sleep: 'getting ready for a nap', idle: 'looking around', call: 'coming to you', pet: 'enjoying a pat', mate: 'looking for love', court: 'courting',
-  shelter: 'heading for shelter', gather: 'fetching something', crack: 'going for a coconut', build: 'carrying building material' };
+  shelter: 'heading for shelter', gather: 'fetching something', crack: 'going for a coconut', build: 'carrying building material',
+  fight: 'squaring up to a rival', brawl: 'fighting' };
 const weatherWord = { rain: 'rain', storm: 'storm', heat: 'heat', cold: 'cold' };
 const atText = { fruit: 'eating fruit', bush: 'checking a bush', sleep: 'napping', explore: 'sniffing around', wander: 'pecking at seeds', mate: 'courting',
-  shelter: 'sheltering', gather: 'picking something up', crack: 'cracking a coconut', build: 'building' };
+  shelter: 'sheltering', gather: 'picking something up', crack: 'cracking a coconut', build: 'building', fight: 'fighting' };
 
 function renderMind(d) {
   if (!d) { $('mindTitle').textContent = 'No dodos left'; return; }
@@ -108,6 +109,7 @@ function renderMind(d) {
     `“Thud from the sky = fruit”: ${Math.round(m.trust * 100)}% sure`,
     huts.length ? `Knows ${huts.length} hut${huts.length > 1 ? 's' : ''} (${huts.filter(h => h.done).length} finished)` : 'Hasn\'t seen a hut',
     m.cracked ? 'Knows a stone cracks coconuts' : 'Hasn\'t cracked a coconut with a stone',
+    d.fights.won + d.fights.lost ? `Fights: won ${d.fights.won}, lost ${d.fights.lost}` : 'Hasn\'t fought anyone',
   ];
   $('facts').innerHTML = facts.map(f => '<li>' + esc(f) + '</li>').join('');
   $('log').innerHTML = m.log.map(l => '<li>' + esc(l) + '</li>').join('') || '<li>Nothing yet</li>';

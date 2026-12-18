@@ -10,6 +10,7 @@
 // Option shape: { type, x, z, stop, run, ref, why, ... }
 //   type  'fruit' | 'heard' | 'bush' | 'explore' | 'wander' | 'sleep' | 'idle' | 'mate' | 'shelter'
 //         | 'gather' (pick up an item) | 'crack' (a coconut) | 'build' (add to a hut)
+//         | 'fight' (challenge a rival who is eating at a bush or carrying something)
 //   x, z  target to walk to (x = null to act where he stands)
 //   stop  how close counts as arrived
 //   run   run instead of walk
@@ -18,16 +19,16 @@
 //   f, q  network features and value
 import { rand, spot, dist, avg } from './util.js';
 import { sim } from './state.js';
-import { R, cells, freeNear } from './world.js';
+import { R, cells, freeNear, MAX_BERRIES } from './world.js';
 import { explored, avoided } from './memory.js';
 import { TYPES, N_FEATURES, WEATHER_INPUTS, ITEM_KINDS, exploreRate } from './learner.js';
 import { weather, sheltered, effects } from './weather.js';
 import { items, shelters, needs, progress } from './crafts.js';
-import { canMate } from './colony.js';
+import { canMate, grown } from './colony.js';
 
 // Expected berries on a remembered bush right now.
 export function bushGuess(k) {
-  if (k.fruitful) return Math.min(3, k.left + (sim.time - k.last) / k.rate);
+  if (k.fruitful) return Math.min(MAX_BERRIES, k.left + (sim.time - k.last) / k.rate);
   return k.v;
 }
 
@@ -174,9 +175,18 @@ export function options(d) {
     const site = buildSite(d);
     if (site) opts.push({ type: 'build', ...site, stop: 1.0 });
   }
+  // Rivals worth challenging: grown dodos he can see that are eating at a bush
+  // or carrying something. At most the two nearest.
+  const range = d.genes.sight * effects(d).sight;
+  sim.colony.filter(o => o !== d && grown(o) >= 1 && !avoided(d, o) && dist(o.x, o.z, d.x, d.z) < range && (busyAtBush(o) || o.carry))
+    .sort((a, b) => dist(a.x, a.z, d.x, d.z) - dist(b.x, b.z, d.x, d.z)).slice(0, 2)
+    .forEach(o => opts.push({ type: 'fight', ref: o, x: o.x, z: o.z, stop: 1.2, prize: busyAtBush(o) ? 'food' : o.carry,
+      why: busyAtBush(o) ? `${o.name} is eating at ${o.act.ref.t.name}. Chase them off!` : `${o.name} has a ${o.carry}. I want it.` }));
   opts.push({ type: 'idle', x: null, dur: rand(2, 4), why: 'Just looking around.' });
   return opts;
 }
+
+export const busyAtBush = o => o.act && o.act.type === 'bush' && o.phase === 'do';
 
 // Network inputs for one option: which kind it is, his needs, and facts about it.
 function features(d, o) {
@@ -186,7 +196,7 @@ function features(d, o) {
   f[i++] = d.food / 100;
   f[i++] = d.energy / 100;
   f[i++] = o.x == null ? 0 : dist(o.x, o.z, d.x, d.z) / 20;
-  f[i++] = o.type === 'bush' ? bushGuess(o.ref) / 3 : 0;
+  f[i++] = o.type === 'bush' ? bushGuess(o.ref) / MAX_BERRIES : 0;
   f[i++] = o.type === 'bush' && o.ref.visits ? 1 : 0;
   f[i++] = o.run ? 1 : 0;
   f[i++] = o.type === 'sleep' && o.ref ? 1 : 0;
@@ -199,6 +209,11 @@ function features(d, o) {
   f[i++] = d.genes.beak;
   f[i++] = d.practice;
   f[i++] = o.type === 'build' && o.ref ? progress(o.ref) : 0;
+  const rival = o.type === 'fight' ? o.ref : null, rec = rival && d.mem.rivals.get(rival.id);
+  f[i++] = rival ? (rival.genes.size - d.genes.size) / 0.35 : 0;
+  f[i++] = rival ? rival.energy / 100 : 0;
+  f[i++] = rec && rec.lost > rec.won ? 1 : 0;
+  f[i++] = rival && o.prize === 'food' ? 1 : 0;
   return f;
 }
 
@@ -210,6 +225,7 @@ function label(o) {
   if (o.type === 'shelter') return !o.ref ? 'Stay sheltered' : o.ref.name ? 'Shelter by ' + o.ref.name : 'Shelter in a hut';
   if (o.type === 'gather') return 'Pick up a ' + o.item;
   if (o.type === 'crack') return 'Crack a coconut';
+  if (o.type === 'fight') return (o.prize === 'food' ? 'Chase off ' : 'Rob ') + o.ref.name;
   if (o.type === 'build') return o.ref ? (o.ref.done ? 'Repair a hut' : 'Add to a hut') : 'Start a hut';
   return names[o.type];
 }

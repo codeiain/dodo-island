@@ -15,7 +15,9 @@ import { scene, mesh } from './scene.js';
 import { R, things, freeNear } from './world.js';
 
 export const NEED = { stick: 3, leaf: 2 };
-const CAP = { stick: 30, leaf: 30, coconut: 14 };
+// Scarce on purpose: not every dodo can have a stone or build a hut.
+const CAP = { stick: 8, leaf: 6, coconut: 8 };
+const STONES = 8;
 export const SHELTER_RADIUS = 2.2;
 
 export const items = [];    // { id, kind, x, z, mesh }
@@ -98,12 +100,12 @@ let spawnT = 0;
 export function updateCrafts(dt, storm) {
   const news = [];
   spawnT += dt;
-  if (spawnT > 2) { // every 2 s, maybe drop new materials
+  if (spawnT > 2) { // every 2 s, maybe drop new materials: about a stick every 40 s, a leaf every 50 s
     spawnT = 0;
     const palms = things.filter(t => t.kind === 'palm'), bushes = things.filter(t => t.kind === 'bush');
     const pick = a => a[(Math.random() * a.length) | 0];
-    if (count('stick') < CAP.stick && Math.random() < 0.35) { const p = near(pick(Math.random() < 0.5 ? palms : bushes), 1.4, 3); addItem('stick', p.x, p.z); }
-    if (count('leaf') < CAP.leaf && Math.random() < 0.35) { const p = near(pick(Math.random() < 0.5 ? palms : bushes), 1.4, 3); addItem('leaf', p.x, p.z); }
+    if (count('stick') < CAP.stick && Math.random() < 0.05) { const p = near(pick(Math.random() < 0.5 ? palms : bushes), 1.4, 3); addItem('stick', p.x, p.z); }
+    if (count('leaf') < CAP.leaf && Math.random() < 0.04) { const p = near(pick(Math.random() < 0.5 ? palms : bushes), 1.4, 3); addItem('leaf', p.x, p.z); }
     if (count('coconut') < CAP.coconut && Math.random() < (storm ? 0.5 : 0.12)) { const p = near(pick(palms), 1.2, 2.4); addItem('coconut', p.x, p.z); }
   }
   for (const s of shelters.slice()) {
@@ -121,12 +123,12 @@ export function updateCrafts(dt, storm) {
   return news;
 }
 
-// Stones lie near rocks from the start; they're never used up, only carried around.
+// 8 stones lie near rocks from the start; they're never used up, only carried around.
 export function resetCrafts() {
   for (const it of items.slice()) takeItem(it);
   for (const s of shelters) scene.remove(s.group);
   shelters.length = 0;
   const rocks = things.filter(t => t.kind === 'rock');
-  for (let i = 0; i < 24; i++) { const p = near(rocks[i % rocks.length], 1.3, 2.5); addItem('stone', p.x, p.z); }
-  for (let i = 0; i < 12; i++) { const p = freeNear(...[rand(-R + 3, R - 3), rand(-R + 3, R - 3)]); addItem(i % 2 ? 'stick' : 'leaf', p.x, p.z); }
+  for (let i = 0; i < STONES; i++) { const p = near(rocks[(i * 7) % rocks.length], 1.3, 2.5); addItem('stone', p.x, p.z); }
+  for (let i = 0; i < 6; i++) { const p = freeNear(...[rand(-R + 3, R - 3), rand(-R + 3, R - 3)]); addItem(i % 2 ? 'stick' : 'leaf', p.x, p.z); }
 }

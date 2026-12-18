@@ -7,12 +7,12 @@ export const sim = {
   eggs: [],         // eggs waiting to hatch
   fruit: [],        // fruit dropped by the player
   selected: null,   // the dodo the camera follows and the mind panel shows
-  stats: { born: 0, starved: 0, old: 0, maxGen: 1, newcomers: 0, cracked: 0, stoneCracks: 0, huts: 0 },
+  stats: { born: 0, starved: 0, old: 0, maxGen: 1, newcomers: 0, cracked: 0, stoneCracks: 0, huts: 0, fights: 0 },
   history: [],      // periodic averages of living dodos' traits
   founders: null,   // average traits of the first dodos
 };
 
-export const START_DODOS = 4;   // dodos at the start of a colony
+export const START_DODOS = 6;   // dodos at the start of a colony
 export const CAP = 12;          // most dodos (and eggs) the island holds
 export const MATURE = 90;       // seconds old before a dodo can mate
 export const MATE_COOLDOWN = 120;

@@ -3,6 +3,7 @@ import { THREE, rand, spot, dist } from './util.js';
 import { scene, mesh } from './scene.js';
 
 export const R = 26; // island radius
+export const MAX_BERRIES = 2; // per bush: food is scarce, so dodos compete for it
 
 // Sea and island
 export const sea = mesh(new THREE.CircleGeometry(220, 64), 0x2a9bc0, false);
@@ -77,13 +78,13 @@ for (let i = 0; i < 30; i++) {
   }
   const fruitful = i % 3 === 0;
   const berryMeshes = [];
-  if (fruitful) for (let j = 0; j < 3; j++) {
+  if (fruitful) for (let j = 0; j < MAX_BERRIES; j++) {
     const a = j * 2.1 + rand(0, 0.5);
     const berry = mesh(new THREE.SphereGeometry(0.16, 6, 5), 0xd2234a);
     berry.position.set(Math.cos(a) * 0.62, 0.75 + j * 0.12, Math.sin(a) * 0.62); b.add(berry); berryMeshes.push(berry);
   }
   b.position.set(x, 0, z); scene.add(b);
-  addThing('bush', x, z, 1, { fruitful, berries: fruitful ? 1 + (i % 3) : 0, rate: rand(30, 60), timer: 0, berryMeshes });
+  addThing('bush', x, z, 1, { fruitful, berries: fruitful ? 1 + (i % 2) : 0, rate: rand(28, 50), timer: 0, berryMeshes });
 }
 for (let i = 0; i < 18; i++) {
   const [x, z] = freeSpot(4, R - 1.5, 0.8);
@@ -121,7 +122,7 @@ export function freeNear(x, z) {
 // ---- World simulation: berries regrow ----
 // `regrow` speeds up or slows down regrowth (weather).
 export function updateWorld(dt, regrow = 1) {
-  for (const t of things) if (t.fruitful && t.berries < 3) {
+  for (const t of things) if (t.fruitful && t.berries < MAX_BERRIES) {
     t.timer += dt * regrow;
     if (t.timer > t.rate) { t.berries++; t.timer = 0; }
   }

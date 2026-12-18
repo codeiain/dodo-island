@@ -6,7 +6,7 @@ import { sim, START_DODOS, CAP, MATURE, HATCH_TIME } from './state.js';
 import { randomGenes, breed, TRAITS } from './genes.js';
 import { buildModel, removeModel } from './dodo-model.js';
 import { newMemory, learn } from './memory.js';
-import { newLearner } from './learner.js';
+import { newLearner, heritageOf, HERITAGE } from './learner.js';
 import { resetCrafts } from './crafts.js';
 
 const NAMES = ['Pip', 'Moss', 'Fig', 'Bramble', 'Clover', 'Pebble', 'Tansy', 'Wren', 'Juniper', 'Sorrel', 'Basil', 'Nutmeg',
@@ -17,7 +17,7 @@ const nextName = () => NAMES[named % NAMES.length] + (named++ >= NAMES.length ? 
 export const age = d => sim.time - d.born;
 export const grown = d => Math.min(1, age(d) / MATURE);
 
-export function createDodo(genes, x, z, gen = 1, parents = null) {
+export function createDodo(genes, x, z, gen = 1, parents = null, heritage = []) {
   const d = {
     id: nextId++, name: nextName(), gen, parents, genes, born: sim.time, lifespan: rand(540, 780), children: 0,
     x, z, dir: rand(0, 6.28), side: 1,
@@ -32,8 +32,11 @@ export function createDodo(genes, x, z, gen = 1, parents = null) {
     lastDecide: 0, starving: 0, mateReadyAt: 0,
     carry: null,      // item in his beak: 'stick' | 'leaf' | 'stone' | null
     practice: 0,      // 0..1, how practised his beak is (learned in life, not inherited)
+    hurtUntil: 0,     // after losing a fight he's slowed for a while
+    fights: { won: 0, lost: 0 },
     mem: newMemory(),
-    L: newLearner(genes.brain),
+    L: newLearner(genes.brain, heritage),
+    studyAt: 0,
     model: buildModel(genes),
   };
   sim.colony.push(d);
@@ -52,6 +55,7 @@ export function removeDodo(d) {
   removeModel(d.model);
   sim.colony = sim.colony.filter(o => o !== d);
   sim.lastBrain = d.L.net;
+  sim.lastHeritage = heritageOf(d);
   if (sim.selected === d) sim.selected = sim.colony[0] || null;
 }
 
@@ -65,7 +69,8 @@ export function layEgg(a, b) {
   const shell = mesh(new THREE.SphereGeometry(0.28, 10, 8), 0xf6f0e0);
   shell.scale.y = 1.3; shell.position.y = 0.34; g.add(shell);
   g.position.set(p.x, 0, p.z); scene.add(g);
-  sim.eggs.push({ x: p.x, z: p.z, mesh: g, shell, hatchAt: sim.time + HATCH_TIME, genes, gen: Math.max(a.gen, b.gen) + 1, parents: [a.name, b.name] });
+  sim.eggs.push({ x: p.x, z: p.z, mesh: g, shell, hatchAt: sim.time + HATCH_TIME, genes, gen: Math.max(a.gen, b.gen) + 1, parents: [a.name, b.name],
+    heritage: [...heritageOf(a, HERITAGE / 2), ...heritageOf(b, HERITAGE / 2)] });
   a.children++; b.children++;
 }
 
@@ -76,7 +81,7 @@ export function updateEggs() {
     if (left > 0) continue;
     scene.remove(e.mesh);
     sim.eggs = sim.eggs.filter(x => x !== e);
-    const d = createDodo(e.genes, e.x, e.z, e.gen, e.parents);
+    const d = createDodo(e.genes, e.x, e.z, e.gen, e.parents, e.heritage);
     d.food = 60; d.energy = 70;
     learn(d, `Hatched! Parents: ${e.parents.join(' & ')}`);
     sim.stats.born++;
@@ -93,8 +98,8 @@ export function averageTraits(list) {
 export function foundColony() {
   for (const d of sim.colony.slice()) removeModel(d.model);
   for (const e of sim.eggs) scene.remove(e.mesh);
-  Object.assign(sim, { colony: [], eggs: [], selected: null, history: [], lastBrain: null,
-    stats: { born: 0, starved: 0, old: 0, maxGen: 1, newcomers: 0, cracked: 0, stoneCracks: 0, huts: 0 } });
+  Object.assign(sim, { colony: [], eggs: [], selected: null, history: [], lastBrain: null, lastHeritage: [],
+    stats: { born: 0, starved: 0, old: 0, maxGen: 1, newcomers: 0, cracked: 0, stoneCracks: 0, huts: 0, fights: 0 } });
   resetCrafts();
   for (let i = 0; i < START_DODOS; i++) {
     const p = freeNear(...spot(1, 5));
@@ -104,14 +109,14 @@ export function foundColony() {
 }
 
 // With fewer than two dodos left nobody can breed, so a newcomer washes ashore.
-// Its traits are random, but its brain is copied (with mutations) from the
-// last dodo to die, so the colony's learning isn't lost.
+// Its traits are random, but its brain and experiences are copied (brain with
+// mutations) from the last dodo to die, so the colony's learning isn't lost.
 export function newcomers() {
   while (sim.colony.length + sim.eggs.length < 2) {
     const g = randomGenes();
     if (sim.lastBrain) g.brain = sim.lastBrain.clone().mutate(0.1, 0.05);
     const p = freeNear(...spot(2, 8));
-    const d = createDodo(g, p.x, p.z, sim.stats.maxGen, null);
+    const d = createDodo(g, p.x, p.z, sim.stats.maxGen, null, sim.lastHeritage || []);
     learn(d, 'Washed ashore on a strange island');
     sim.stats.newcomers++;
   }

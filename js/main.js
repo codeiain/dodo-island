@@ -4,6 +4,7 @@ import { scene, camera, renderer } from './scene.js';
 import { sea, updateWorld } from './world.js';
 import { S, sim } from './state.js';
 import { M } from './memory.js';
+import { L } from './learner.js';
 import { pose } from './dodo-model.js';
 import { updateFruit } from './fruit.js';
 import { updateDodo, hearThud } from './behaviour.js';
@@ -34,5 +35,5 @@ function tick() {
 }
 
 // Debug/test hook: lets tests step the simulation and inspect state.
-window.__dodo = { S, M, sim, update };
+window.__dodo = { S, M, L, sim, update };
 tick();

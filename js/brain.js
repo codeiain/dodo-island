@@ -1,9 +1,12 @@
-// The dodo's decision-making: list every option, score it, pick the best.
+// The dodo's decision-making: list every option, value it, pick one.
 //
 // Pure decision code: it reads the body (S), memory (M) and world, and returns
-// the chosen option without acting on it (behaviour.js does that). This is the
-// module to replace or extend with a neural network: an option's score `s`
-// is currently a hand-written utility formula.
+// the chosen option without acting on it (behaviour.js does that).
+// Each option has two values:
+//   s  instinct: a hand-written utility formula
+//   q  learned: the neural network's estimate of future reward (learner.js)
+// In mixed mode he follows instinct at first and hands decisions to the
+// network as it gains experience.
 //
 // Option shape: { type, x, z, stop, run, ref, why, s, ... }
 //   type  'fruit' | 'heard' | 'bush' | 'explore' | 'wander' | 'sleep' | 'idle'
@@ -12,8 +15,11 @@
 //   run   run instead of walk
 //   ref   the thing the option is about (fruit mesh, bush memory, palm)
 //   why   the thought shown in the mind panel
-//   s     score; highest wins
+//   s     instinct score
+//   f, q  network features and value
+//   by    'instinct' or 'net': who picked it
 import { rand, spot, dist, avg } from './util.js';
+import { L, TYPES, N_FEATURES, instinctShare } from './learner.js';
 import { S, sim } from './state.js';
 import { R, cells, freeNear } from './world.js';
 import { M, explored } from './memory.js';
@@ -72,8 +78,9 @@ export function options() {
   for (const k of M.known.values()) if (k.t.kind === 'bush') {
     const g = bushGuess(k), d = dist(k.t.x, k.t.z, S.x, S.z);
     bestBush = Math.max(bestBush, g);
-    if (nf > 0.2 && g > 0.15 && !(k.avoid > t)) opts.push({ type: 'bush', ref: k, x: k.t.x, z: k.t.z, stop: k.t.r + 1.1, run: nf > 0.75,
-      s: 0.05 + nf * 1.2 * Math.min(1, g / 1.5) - d / 60,
+    // Offered whenever a bush might have berries; instinct only rates it when hungry.
+    if (g > 0.15 && !(k.avoid > t)) opts.push({ type: 'bush', ref: k, x: k.t.x, z: k.t.z, stop: k.t.r + 1.1, run: nf > 0.75,
+      s: nf > 0.2 ? 0.05 + nf * 1.2 * Math.min(1, g / 1.5) - d / 60 : -1,
       why: !k.visits ? `Hungry. Haven't checked ${k.t.name} yet. Berries?`
         : k.fruitful ? `Hungry. ${k.t.name} should have about ${g.toFixed(1)} berries by now.`
         : `Maybe ${k.t.name} has berries this time?` });
@@ -88,23 +95,66 @@ export function options() {
     const w = freeNear(...spot(0, R - 2));
     opts.push({ type: 'wander', x: w.x, z: w.z, stop: 0.4, s: 0.15, why: 'Strolling around my island.' });
   }
-  if (ns > 0.3) opts.push({ type: 'sleep', ...napPlan(), stop: 0.4, s: ns * 1.2 - 0.1 + (S.energy < 15 ? 0.5 : 0) - (nf > 0.75 ? 0.4 : 0) });
+  // Offered whenever he isn't fully rested; instinct only rates it once he's fairly tired.
+  if (S.energy < 90) opts.push({ type: 'sleep', ...napPlan(), stop: 0.4,
+    s: ns > 0.3 ? ns * 1.2 - 0.1 + (S.energy < 15 ? 0.5 : 0) - (nf > 0.75 ? 0.4 : 0) : -1 });
   opts.push({ type: 'idle', x: null, s: 0.12, dur: rand(2, 4), why: 'Just looking around.' });
   return opts;
 }
 
-// Returns a new option to start, or null to keep doing the current one.
+// Network inputs for one option: which kind it is, his needs, and facts about it.
+function features(o) {
+  const f = new Float32Array(N_FEATURES);
+  f[TYPES.indexOf(o.type)] = 1;
+  let i = TYPES.length;
+  f[i++] = S.food / 100;
+  f[i++] = S.energy / 100;
+  f[i++] = o.x == null ? 0 : dist(o.x, o.z, S.x, S.z) / 20;
+  f[i++] = o.type === 'bush' ? bushGuess(o.ref) / 3 : 0;
+  f[i++] = o.type === 'bush' && o.ref.visits ? 1 : 0;
+  f[i++] = o.run ? 1 : 0;
+  f[i++] = o.type === 'sleep' && o.ref ? 1 : 0;
+  f[i++] = M.trust;
+  f[i++] = explored();
+  return f;
+}
+
+const names = { fruit: 'Eat fruit', heard: 'Check the noise', explore: 'Explore', wander: 'Wander', idle: 'Rest a moment' };
+function label(o) {
+  if (o.type === 'bush') return 'Forage at ' + o.ref.t.name;
+  if (o.type === 'sleep') return o.ref ? 'Nap by ' + o.ref.name : 'Nap here';
+  return names[o.type];
+}
+
+const same = (o, a) => a && o.type === a.type && o.ref === a.ref;
+
+// Returns { pick, opts } for a new option to start, or null to keep the current one.
+// Periodic re-checks (not forced) only revisit instinct-led actions; once the
+// network commits to something he sees it through unless something happens.
 export function choose(force) {
   const a = S.act;
   if (a && a.lock && !force) return null;
+  const periodic = a && !force;
+  if (periodic && a.by === 'net') return null;
   S.lastDecide = sim.time;
   const opts = options();
-  // Small bonus for sticking with the current plan, so he doesn't dither.
-  if (a) for (const o of opts) if (o.type === a.type && o.ref === a.ref) {
-    const s = o.s + 0.15;
-    if (a.type === 'explore' || a.type === 'wander' || a.type === 'idle') Object.assign(o, a);
-    o.s = s;
+  for (const o of opts) { o.f = features(o); o.q = L.net.forward(o.f); }
+
+  let best;
+  if (periodic || Math.random() < instinctShare()) {
+    // Instinct, with a small bonus for sticking with the current plan so he doesn't dither.
+    if (a) for (const o of opts) if (same(o, a)) {
+      const s = o.s + 0.15, f = o.f, q = o.q;
+      if (a.type === 'explore' || a.type === 'wander' || a.type === 'idle') Object.assign(o, a);
+      Object.assign(o, { s, f, q });
+    }
+    best = opts.reduce((p, o) => o.s > p.s ? o : p);
+    best.by = 'instinct';
+  } else {
+    // Network: best predicted value, with an occasional random try (5%) to keep learning.
+    best = Math.random() < 0.05 ? opts[(Math.random() * opts.length) | 0] : opts.reduce((p, o) => o.q > p.q ? o : p);
+    best.by = 'net';
   }
-  const best = opts.reduce((p, o) => o.s > p.s ? o : p);
-  return !a || best.type !== a.type || best.ref !== a.ref ? best : null;
+  L.lastOpts = opts.map(o => ({ label: label(o), q: o.q, picked: o === best, by: best.by })).sort((x, y) => y.q - x.q);
+  return same(best, a) ? null : { pick: best, opts };
 }

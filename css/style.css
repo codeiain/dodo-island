@@ -21,6 +21,12 @@ h2{font-size:14px;margin:8px 0 2px;color:#3a8aa3;font-weight:600}
 ul{margin:0;padding:0 0 0 18px;font-size:14px}
 li{margin:2px 0}
 #log li:first-child{color:#e2562f}
+#brain{margin:2px 0 4px;font-size:14px}
+#weigh{padding:0;list-style:none;font-size:13px}
+#weigh li{display:grid;grid-template-columns:minmax(0,1fr) 70px 38px;gap:6px;align-items:center;margin:2px 0}
+#weigh li b{color:#e2562f}
+#weigh i{display:block;height:6px;border-radius:6px;background:#4aa3c7}
+#weigh span:last-child{text-align:right;font-variant-numeric:tabular-nums}
 footer{position:fixed;left:16px;right:16px;bottom:16px;display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:center;pointer-events:none}
 button{pointer-events:auto;font:inherit;font-size:16px;min-height:44px;padding:0 18px;border:0;border-radius:22px;background:#fff;color:#16323a;box-shadow:0 4px 0 #3a8aa3;cursor:pointer}
 button:active{transform:translateY(2px);box-shadow:0 2px 0 #3a8aa3}

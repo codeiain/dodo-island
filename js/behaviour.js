@@ -1,21 +1,22 @@
 // Carrying out actions: walking, eating, foraging, sleeping, and the body's needs.
 import { rand, dist } from './util.js';
 import { S, sim } from './state.js';
-import { things, blocked } from './world.js';
-import { M, learn, perceive } from './memory.js';
+import { things, blocked, freeNear } from './world.js';
+import { M, learn, perceive, resetMemory } from './memory.js';
 import { choose } from './brain.js';
+import { record, penalise, died, COLLAPSE_PENALTY } from './learner.js';
 import { eatFruit } from './fruit.js';
 
 export function start(o) {
   S.act = o; o.t0 = sim.time; S.phase = 'go'; S.pt = 0; S.side = Math.random() < 0.5 ? 1 : -1;
-  S.thought = o.why;
+  S.thought = o.by === 'net' ? o.why + ' (learned)' : o.why;
 }
 function finish() { S.act = null; }
 
 // Ask the brain, and start whatever it picks.
 export function think(force) {
-  const o = choose(force);
-  if (o) start(o);
+  const c = choose(force);
+  if (c) { record(c.pick, c.opts); start(c.pick); }
 }
 
 // A fruit landed: he hears it (unless asleep) and reconsiders.
@@ -130,6 +131,18 @@ function doing(a, dt) {
   else { S.anim = a.type === 'call' ? 'hop' : 'peck'; if (S.pt > 1.6) finish(); }
 }
 
+// Starved for too long: this dodo dies and a new one hatches. The new dodo
+// knows nothing about the island, but inherits the neural network.
+export const STARVE_LIMIT = 30;
+function die() {
+  died(sim.time);
+  const p = freeNear(...[Math.random() * 6 - 3, Math.random() * 6 - 3]);
+  Object.assign(S, { x: p.x, z: p.z, food: 70, energy: 80, act: null, heard: null, starving: 0, phase: 'go' });
+  resetMemory();
+  learn('A new dodo hatched. He inherits the brain, but not the memories.');
+  S.thought = 'Where am I?';
+}
+
 // One simulation step for the dodo.
 export function updateDodo(dt) {
   // Needs drain
@@ -139,7 +152,12 @@ export function updateDodo(dt) {
   const sleeping = a && a.type === 'sleep' && S.phase === 'do';
   S.food = Math.max(0, S.food - dt * (sleeping ? 0.22 : running ? 0.75 : 0.5));
   if (!sleeping) S.energy = Math.max(0, S.energy - dt * ((running ? 1.3 : moving ? 0.65 : 0.25) * (S.food === 0 ? 2 : 1)));
-  if (S.energy === 0 && !sleeping) start({ type: 'sleep', x: null, lock: true, why: 'Too tired… can\'t… walk…' });
+  if (S.energy === 0 && !sleeping) {
+    penalise(COLLAPSE_PENALTY);
+    start({ type: 'sleep', x: null, lock: true, why: 'Too tired… can\'t… walk…' });
+  }
+  S.starving = S.food === 0 ? S.starving + dt : 0;
+  if (S.starving > STARVE_LIMIT) { die(); return; }
 
   perceive();
   if (!S.act) think();

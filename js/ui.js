@@ -3,6 +3,8 @@ import { esc, avg } from './util.js';
 import { S } from './state.js';
 import { R, things, cells, CELL } from './world.js';
 import { M, explored } from './memory.js';
+import { L, instinctShare } from './learner.js';
+import { sim } from './state.js';
 
 const $ = id => document.getElementById(id);
 const statusEl = $('status'), thoughtEl = $('thought');
@@ -19,7 +21,7 @@ const atText = { fruit: 'eating fruit', bush: 'checking a bush', sleep: 'napping
 export function renderPanel() {
   const a = S.act;
   statusEl.innerHTML = 'Dodo is <b>' + (!a ? 'thinking' : S.phase === 'do' && atText[a.type] ? atText[a.type] : doingText[a.type]) + '</b>'
-    + (S.food < 25 ? ' · hungry' : '') + (S.energy < 25 ? ' · tired' : '');
+    + (S.starving ? ' · starving!' : S.food < 25 ? ' · hungry' : '') + (S.energy < 25 ? ' · tired' : '');
   thoughtEl.textContent = S.thought;
   foodEl.style.width = S.food + '%'; energyEl.style.width = S.energy + '%';
   const ks = [...M.known.values()];
@@ -35,7 +37,26 @@ export function renderPanel() {
   ];
   factsEl.innerHTML = facts.map(f => '<li>' + esc(f) + '</li>').join('');
   logEl.innerHTML = M.log.map(l => '<li>' + esc(l) + '</li>').join('') || '<li>Nothing yet</li>';
+  renderBrain();
   drawMap();
+}
+
+const modeText = { mixed: 'Mixed', neural: 'Network only', instinct: 'Instinct only' };
+function renderBrain() {
+  const share = Math.round(instinctShare() * 100);
+  const age = Math.round(sim.time - L.lifeStart);
+  $('brain').textContent = `Dodo #${L.lives}, alive ${age}s`
+    + (L.deaths ? ` (longest life ${Math.round(Math.max(L.bestLife, age))}s, ${L.deaths} starved)` : ', none have starved yet') + '. '
+    + `${modeText[L.mode]}: follows instinct ${share}%, network ${100 - share}%. `
+    + `${L.decisions} decisions, ${L.byNet} by the network. Avg reward ${L.avgReward >= 0 ? '+' : ''}${L.avgReward.toFixed(2)}, error ${L.avgLoss.toFixed(3)}.`;
+  // Last decision's options ranked by the network's value; bar shows value relative to the best.
+  const top = L.lastOpts.slice(0, 5), qs = top.map(o => o.q);
+  const lo = Math.min(...qs, 0), hi = Math.max(...qs, lo + 1e-6);
+  $('weigh').innerHTML = top.map(o => {
+    const w = Math.round((o.q - lo) / (hi - lo) * 100);
+    const name = o.picked ? `<b>${esc(o.label)}</b>` : esc(o.label);
+    return `<li><span>${name}</span><span class="meter"><i style="width:${w}%"></i></span><span>${o.q.toFixed(2)}</span></li>`;
+  }).join('') || '<li>No decisions yet</li>';
 }
 
 function drawMap() {

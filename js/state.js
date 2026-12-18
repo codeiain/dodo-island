@@ -19,4 +19,5 @@ export const S = {
   fruit: [],        // fruit meshes dropped by the player
   sleepRate: 0, sleepE0: 0, sleepT0: 0, sleepPalm: false,
   lastDecide: 0,
+  starving: 0,      // seconds spent with an empty stomach; too long and he dies
 };

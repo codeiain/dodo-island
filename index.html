@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Dodo island</title>
-<meta name="claude:search" content="A small 3D virtual island where a little dodo bird lives with its own simple AI: it gets hungry and tired, explores, remembers which bushes grow berries and how fast they regrow, and learns where naps are most restful. A mind panel shows its thoughts, a map of what it has discovered and what it has learned. Tap the ground to drop fruit, drag to orbit; a low-poly virtual pet and artificial life sandbox.">
+<meta name="claude:search" content="A small 3D virtual island where a little dodo bird lives with its own simple AI: it gets hungry and tired, explores, remembers which bushes grow berries and how fast they regrow, and learns where naps are most restful. A small neural network learns, by trial and reward, which action to choose, gradually taking over from its instincts. A mind panel shows its thoughts, a map of what it has discovered and what it has learned. Tap the ground to drop fruit, drag to orbit; a low-poly virtual pet and artificial life sandbox.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/style.css">
@@ -25,12 +25,16 @@
     <ul id="facts"></ul>
     <h2>Just learned</h2>
     <ul id="log"></ul>
+    <h2>Neural brain</h2>
+    <p id="brain"></p>
+    <ol id="weigh" aria-label="Options at the last decision, ranked by the network"></ol>
   </details>
 </header>
 <footer>
   <span class="hint">Tap the ground to drop fruit · tap the dodo to pat him · drag to look around</span>
   <button id="call">Call dodo</button>
   <button id="speed">Speed ×1</button>
+  <button id="mode">Brain: mixed</button>
   <button id="forget">Wipe memory</button>
 </footer>
 <!-- three.js stays a classic script so it loads as the global THREE before the modules run -->

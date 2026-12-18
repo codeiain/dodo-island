@@ -7,6 +7,7 @@ import { resetMemory, learn } from './memory.js';
 import { dodo } from './dodo-model.js';
 import { dropFruit } from './fruit.js';
 import { start } from './behaviour.js';
+import { L, resetLearner } from './learner.js';
 
 const cam = { yaw: 0.6, pitch: 0.55, dist: 15, fx: 0, fz: 0 };
 let moved = 0;
@@ -57,8 +58,12 @@ document.getElementById('call').onclick = () => {
 const speeds = [1, 3, 8];
 const speedBtn = document.getElementById('speed');
 speedBtn.onclick = () => { sim.speed = speeds[(speeds.indexOf(sim.speed) + 1) % speeds.length]; speedBtn.textContent = 'Speed ×' + sim.speed; };
+const modes = ['mixed', 'neural', 'instinct'], modeLabel = { mixed: 'mixed', neural: 'network', instinct: 'instinct' };
+const modeBtn = document.getElementById('mode');
+modeBtn.onclick = () => { L.mode = modes[(modes.indexOf(L.mode) + 1) % modes.length]; modeBtn.textContent = 'Brain: ' + modeLabel[L.mode]; };
+// Wipes both what he knows and what his network has learned (the brain mode stays).
 document.getElementById('forget').onclick = () => {
-  resetMemory(); learn('Everything forgotten. Where am I?'); S.thought = 'Where am I?'; S.act = null;
+  resetMemory(); resetLearner(); L.lifeStart = sim.time; learn('Everything forgotten. Where am I?'); S.thought = 'Where am I?'; S.act = null;
 };
 
 // Camera follows the dodo softly.

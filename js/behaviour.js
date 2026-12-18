@@ -8,6 +8,7 @@ import { choose, busyAtBush } from './brain.js';
 import { record, reward, lifeEnded, study, observe, REWARD } from './learner.js';
 import { eatFruit } from './fruit.js';
 import { effects, weather, shelterLevel } from './weather.js';
+import { daylight, days } from './daynight.js';
 import { addItem, takeItem, onGround, shelters, startShelter, deposit, work, combine, wear, scatter, shelterTier, POWER, MATERIALS, bestPower, fires, feedFire, nearFire } from './crafts.js';
 const PROPS0 = { hard: 0, sharp: 0, long: 0, heavy: 0, bind: 0 }; // an empty beak
 import { canMate, layEgg, removeDodo, age, grown, kin } from './colony.js';
@@ -479,7 +480,7 @@ function die(d, cause) {
   dropCarry(d);
   lifeEnded(d, cause === 'old' ? 0 : REWARD.death);
   if (cause === 'starved') sim.stats.starved++; else if (cause === 'froze') sim.stats.froze++; else sim.stats.old++;
-  note(`${d.name} (gen ${d.gen}) ${cause === 'starved' ? 'starved' : cause === 'froze' ? 'froze to death' : 'died of old age'} at ${Math.round(age(d))}s`
+  note(`${d.name} (gen ${d.gen}) ${cause === 'starved' ? 'starved' : cause === 'froze' ? 'froze to death' : 'died of old age'} aged ${days(age(d)).toFixed(1)} days`
     + (d.children ? `, leaving ${d.children} egg${d.children > 1 ? 's' : ''}` : ''));
   removeDodo(d);
 }
@@ -496,7 +497,8 @@ function updateWarmth(d, dt, a) {
   soak *= lvl >= 2 ? 0 : lvl === 1 ? 0.4 : 1;
   const dry = soak ? 0 : 0.008 + (k === 'heat' ? 0.03 : 0) + (lvl ? 0.01 : 0);
   d.wet = clamp01(d.wet + dt * (soak - dry - (fire ? 0.05 : 0)));
-  const chill = k === 'cold' ? 0.007 : k === 'storm' ? 0.004 : k === 'rain' ? 0.002 : 0;
+  // Nights are chilly even in fine weather.
+  const chill = (k === 'cold' ? 0.007 : k === 'storm' ? 0.004 : k === 'rain' ? 0.002 : 0) + 0.002 * (1 - daylight());
   const loss = chill * (1 + 1.5 * d.wet) / d.genes.size * (lvl ? Math.max(0.2, 1 - 0.25 * lvl) : 1) / (1 + 0.7 * (still ? close : 0));
   const gain = (chill ? 0 : 0.01) + (fire ? 0.06 : 0) + (still ? close * 0.004 : 0);
   d.warmth = clamp01(d.warmth + dt * (gain - loss));

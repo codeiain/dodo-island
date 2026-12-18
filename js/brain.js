@@ -29,6 +29,7 @@ import { TYPES, N_FEATURES, WEATHER_INPUTS, exploreRate } from './learner.js';
 import { weather, sheltered, shelterLevel, effects } from './weather.js';
 import { items, shelters, fires, needs, progress, stockFull, toolNeed, PROPS, POWER, powers, MATERIALS } from './crafts.js';
 import { canMate, grown, kin } from './colony.js';
+import { daylight, sunHeight } from './daynight.js';
 import { teachable, SKILLS } from './behaviour.js';
 
 // Expected berries on a remembered bush right now.
@@ -274,6 +275,8 @@ function features(d, o) {
   f[i++] = rival && o.prize === 'food' ? 1 : 0;
   f[i++] = d.warmth;
   f[i++] = d.wet;
+  f[i++] = daylight();
+  f[i++] = sunHeight();
   const other = o.type === 'fight' || o.type === 'mate' || o.type === 'teach' || (o.type === 'huddle' && !o.fire) ? o.ref : null;
   f[i++] = other && kin(d, other) ? 1 : 0;                                       // family?
   f[i++] = (o.type === 'huddle' && o.fire) || o.type === 'stoke' ? Math.min(1, o.ref.fuel / 300) : 0; // how lively the fire is

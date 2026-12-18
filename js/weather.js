@@ -9,7 +9,8 @@
 import { THREE, dist } from './util.js';
 import { scene } from './scene.js';
 import { things } from './world.js';
-import { shelterTier } from './crafts.js';
+import { shelterTier, nearFire } from './crafts.js';
+import { daylight, dayPhase } from './daynight.js';
 import { sim, note } from './state.js';
 
 export const KINDS = {
@@ -61,13 +62,17 @@ export function effects(d) {
   } else e = { food: 1, move: 1, still: 1, nap: 1, sight: 1 };
   // Better huts (tier 2+) shelter more: less hunger and strain, deeper sleep, in any weather.
   if (lvl > 1) { const b = Math.max(0.7, 1 - 0.06 * (lvl - 1)); e.food *= b; e.still *= b; e.nap *= 1 + 0.12 * (lvl - 1); }
+  // Night: he sees far less (unless by a fire), and sleep restores more.
+  const dark = 1 - daylight();
+  if (!nearFire(d.x, d.z)) e.sight *= 1 - 0.55 * dark;
+  e.nap *= 1 + 0.3 * dark;
   return e;
 }
 
 // ---- Looks ----
 const hemi = scene.children.find(o => o.isHemisphereLight);
 const sun = scene.children.find(o => o.isDirectionalLight);
-const skyColor = new THREE.Color(KINDS.sunny.sky), target = new THREE.Color();
+const skyColor = new THREE.Color(KINDS.sunny.sky), target = new THREE.Color(), NIGHT_SKY = new THREE.Color(0x141c33);
 
 // Falling rain or snow: points in a box around the camera's focus.
 const N = 2500, BOX = 40, H = 22;
@@ -86,10 +91,14 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 // Called each frame with real seconds and the point the camera looks at.
 export function drawWeather(dt, fx, fz) {
   const k = KINDS[weather.kind], blend = Math.min(1, dt * 1.5);
-  target.setHex(k.sky); skyColor.lerp(target, blend);
+  // Day and night: the sun arcs over (rising in the east), the sky darkens to navy at night.
+  const L = daylight(), a = dayPhase() * Math.PI * 2;
+  sun.position.set(fx + Math.cos(a) * 40, Math.max(4, Math.sin(a) * 40), fz + 12);
+  sun.target.position.set(fx, 0, fz); sun.target.updateMatrixWorld();
+  target.setHex(k.sky).lerp(NIGHT_SKY, (1 - L) * 0.9); skyColor.lerp(target, blend);
   scene.background.copy(skyColor); scene.fog.color.copy(skyColor);
-  sun.intensity += (k.sun - sun.intensity) * blend;
-  hemi.intensity += (k.hemi - hemi.intensity) * blend;
+  sun.intensity += (k.sun * L - sun.intensity) * blend;
+  hemi.intensity += (k.hemi * (0.3 + 0.7 * L) - hemi.intensity) * blend;
   if (weather.kind === 'storm' && !reduceMotion && Math.random() < dt * 0.15) flash = 1; // lightning
   if (flash > 0) { hemi.intensity += flash * 1.4; flash = Math.max(0, flash - dt * 5); }
 

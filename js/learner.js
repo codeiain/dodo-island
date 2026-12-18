@@ -16,7 +16,8 @@ export const WEATHER_INPUTS = ['rain', 'storm', 'heat', 'cold']; // sunny = all 
 // about (5 each), what his held item is good for (4), beak gene, practice, hut progress, hut tier, tool fit,
 // and for a fight: rival's size relative to his, rival's energy, whether that rival beat him before, whether it's over food
 // plus warmth, wetness, whether the other dodo is family, and how much fuel a fire has
-export const N_FEATURES = TYPES.length + 9 + WEATHER_INPUTS.length + 1 + 5 + 5 + 4 + 2 + 3 + 4 + 4;
+// plus daylight and whether the sun is rising or setting
+export const N_FEATURES = TYPES.length + 9 + WEATHER_INPUTS.length + 1 + 5 + 5 + 4 + 2 + 3 + 4 + 4 + 2;
 // Chance of a random choice, so he keeps trying new things: high when young, settling to 8%.
 export const exploreRate = d => Math.max(0.06, 0.35 - d.L.decisions / 250);
 const GAMMA = 0.9, LR = 0.01, BATCH = 32, BUFFER = 3000;

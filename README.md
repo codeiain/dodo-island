@@ -26,6 +26,7 @@ Then open http://localhost:8000.
 | `js/world.js` | Island, landmarks, berry regrowth, walkability |
 | `js/fruit.js` | Fruit the player drops |
 | `js/crafts.js` | Items as properties, combining rules, tool powers, fire, tiered huts |
+| `js/daynight.js` | Day length, daylight, day count and time-of-day labels |
 | `js/weather.js` | Weather kinds, their effects on dodos, rain/snow/lightning visuals |
 | `js/dodo-model.js` | 3D model per dodo (coloured by genes) and animation pose |
 | `js/memory.js` | What each dodo knows and perception |
@@ -95,6 +96,12 @@ There are no recipes. Every item is five numbers: **hard, sharp, long, heavy, bi
 - **Shelters have unlimited tiers.** A tier-1 hut is 3 sticks and 2 leaves. Each tier above needs more sticks, leaves and fibre, then a dodo working it with a tool whose chopping power meets a rising bar (0.20, 0.36, 0.49, 0.59, …). Dodos nearby help (each adds to the odds). Better huts protect more, restore more sleep and last longer.
 - **Fire:** striking two very hard things (stone on stone) in dry weather can throw sparks that light tinder (a leaf, fibre or stick) close by. Lightning and heatwaves start fires too. Fires warm and dry everyone within 3.5 m, burn through their fuel (faster in rain) and can be fed sticks, leaves or fibre.
 
+## Day and night
+
+- A day is 2 simulated minutes, starting at sunrise (`js/daynight.js`). The clock under the title shows the day and time of day. Ages, lifespans (about 4.5–6.5 days) and colony news are in days.
+- The sun arcs across the sky, and at night the sky turns navy and the light dims. Fires glow.
+- **Night matters:** dodos see about half as far (unless by a fire), nights are chilly even in fine weather, and sleep restores more at night. Daylight and whether the sun is rising or setting are network inputs, so dodos can learn a daily rhythm.
+
 ## Warmth, wetness and cooperation
 
 - **Warmth** drains in cold, wind and rain (faster when wet, slower for big bodies). Below a quarter warmth for a minute, a dodo freezes to death. Being cold also burns food and saps energy.
@@ -115,10 +122,10 @@ There are no recipes. Every item is five numbers: **hard, sharp, long, heavy, bi
 
 ## Each dodo's AI
 
-- **The network is the whole brain.** There are no hand-written instincts. Each option (eat fruit, forage at a bush, explore, sleep, shelter, court, pick up, crack, build, …) is valued by the dodo's own neural network (63 inputs → a hidden layer whose size is a gene → 1), and it picks the highest, or a random one now and then (35% when newly hatched, settling to 8%; a random try picks a kind of action first) so it keeps learning. It trains in life by Q-learning with experience replay.
+- **The network is the whole brain.** There are no hand-written instincts. Each option (eat fruit, forage at a bush, explore, sleep, shelter, court, pick up, crack, build, …) is valued by the dodo's own neural network (65 inputs → a hidden layer whose size is a gene → 1), and it picks the highest, or a random one now and then (35% when newly hatched, settling to 8%; a random try picks a kind of action first) so it keeps learning. It trains in life by Q-learning with experience replay.
 - **Innate signals** (what it feels, not what to do): a small reward for every second alive (otherwise a life of hunger and tiredness penalties makes dying look almost as good as living), wellbeing from food and energy (hunger weighs double), a taste reward per bite, hunger pain growing below 30 food, tiredness pain below 20 energy, pain from losing a fight, +2 for mating, −1.5 for collapsing from exhaustion, −12 for starving or freezing to death, cold pain, wet misery, a tinkering urge (making something better than what it started with), the warmth of making fire, and a teaching urge. The network also trains between decisions, every 2 s.
 - **Physical limits:** too hungry to sleep below 10 food; mating needs a willing partner in sight or within earshot of a mating call (30 m).
-- Inputs per option: its type, food, energy, distance, expected berries, whether the bush has been checked, run or walk, nap-by-palm, trust in thuds, how much has been explored, the weather, whether it's sheltered, what's in its beak, which item an option is about, its beak-skill gene, its practice, how far along a hut is, a hut's tier and whether its tool is up to the next one, the full properties of what it holds and of the item an option is about, what its held item is good for, its warmth and wetness, whether the other dodo is family, how lively a fire is, and for fights the rival's size, energy and record. New inputs go in `features()` in `brain.js`, with `N_FEATURES` in `learner.js` raised to match.
+- Inputs per option: its type, food, energy, distance, expected berries, whether the bush has been checked, run or walk, nap-by-palm, trust in thuds, how much has been explored, the weather, whether it's sheltered, what's in its beak, which item an option is about, its beak-skill gene, its practice, how far along a hut is, a hut's tier and whether its tool is up to the next one, the full properties of what it holds and of the item an option is about, what its held item is good for, its warmth and wetness, whether the other dodo is family, how lively a fire is, daylight and time of day, and for fights the rival's size, energy and record. New inputs go in `features()` in `brain.js`, with `N_FEATURES` in `learner.js` raised to match.
 - **Memory and perception:** each dodo only knows what it has seen (within its sight, less in rain and storms). It learns which bushes grow berries and how fast, where naps are restful, and that a thud from the sky means fruit.
 - **How well it works:** without instincts, founders start with random brains and many starve before they learn. In 2-hour test runs a sunny colony recovered from 2 to 9 dodos by generation 21, and under rotating weather newcomers stopped being needed after about 80 minutes. Under auto weather the colony was still relying on newcomers after 3 hours.
 

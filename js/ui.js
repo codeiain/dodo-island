@@ -8,6 +8,7 @@ import { shelters, fires, powers } from './crafts.js';
 import { TRAITS, norm } from './genes.js';
 import { age, averageTraits } from './colony.js';
 import { SKILLS } from './behaviour.js';
+import { days, dayNumber, clockLabel } from './daynight.js';
 
 const $ = id => document.getElementById(id);
 const hsl = (h, l = 56) => `hsl(${Math.round(h * 360)} 28% ${l}%)`;
@@ -39,7 +40,7 @@ function renderColony() {
   for (const btn of $('roster').children) {
     const d = sim.colony.find(x => x.id === +btn.dataset.id);
     if (!d) continue;
-    btn.querySelector('[data-k=info]').textContent = `gen ${d.gen} · ${Math.round(age(d))}s` + (d.children ? ` · ${d.children} egg${d.children > 1 ? 's' : ''}` : '');
+    btn.querySelector('[data-k=info]').textContent = `gen ${d.gen} · ${days(age(d)).toFixed(1)} days` + (d.children ? ` · ${d.children} egg${d.children > 1 ? 's' : ''}` : '');
     btn.querySelector('[data-k=food]').style.width = d.food + '%';
     btn.querySelector('[data-k=energy]').style.width = d.energy + '%';
   }
@@ -47,7 +48,7 @@ function renderColony() {
   const now = averageTraits(sim.colony), f = sim.founders || now;
   $('traits').innerHTML = Object.entries(TRAITS).map(([k, t]) =>
     `<li style="color:${COLORS[k]}"><b>${t.label} ${now[k] == null ? '–' : now[k].toFixed(2)}</b> <span style="color:#16323a">(founders ${f[k].toFixed(2)}): ${t.help}</span></li>`).join('');
-  $('news').innerHTML = events.map(e => `<li>${Math.round(e.t)}s: ${esc(e.msg)}</li>`).join('') || '<li>Nothing yet</li>';
+  $('news').innerHTML = events.map(e => `<li>Day ${dayNumber(e.t)}: ${esc(e.msg)}</li>`).join('') || '<li>Nothing yet</li>';
   drawEvolution();
 }
 
@@ -75,8 +76,8 @@ function drawEvolution() {
   ends.sort((a, b) => a.y - b.y);
   for (let i = 1; i < ends.length; i++) ends[i].y = Math.max(ends[i].y, ends[i - 1].y + 22);
   for (const e of ends) { ex.fillStyle = COLORS[e.k]; ex.fillText(TRAITS[e.k].label, W - P.r + 8, Math.min(H - P.b, e.y)); }
-  ex.fillStyle = '#16323a'; ex.fillText(`${Math.round(t0)}s`, P.l, H - 12);
-  ex.textAlign = 'right'; ex.fillText(`${Math.round(t1)}s`, W - P.r, H - 12); ex.textAlign = 'left';
+  ex.fillStyle = '#16323a'; ex.fillText(`Day ${dayNumber(t0)}`, P.l, H - 12);
+  ex.textAlign = 'right'; ex.fillText(`Day ${dayNumber(t1)}`, W - P.r, H - 12); ex.textAlign = 'left';
 }
 
 // ---- Selected dodo's mind ----
@@ -93,6 +94,7 @@ function renderMind(d) {
   const m = d.mem, a = d.act, g = d.genes;
   $('mindTitle').textContent = d.name + "'s mind";
   $('genes').textContent = `Generation ${d.gen}, ${d.parents ? 'child of ' + d.parents.join(' & ') : d.origin === 'added' ? 'added by you' : d.origin === 'newcomer' ? 'washed ashore' : 'a founder'}. `
+    + `${days(age(d)).toFixed(1)} days old (lifespan about ${days(d.lifespan).toFixed(1)}). `
     + Object.entries(TRAITS).map(([k, t]) => `${t.label} ${g[k].toFixed(2)}`).join(', ') + '. '
     + `Beak practice ${Math.round(d.practice * 100)}%. ` + (d.carry ? `Holding a ${d.carry.name} (` + Object.entries(powers(d.carry)).map(([k, v]) => `${k} ${v.toFixed(2)}`).join(', ') + ').' : 'Beak empty.');
   $('status').innerHTML = esc(d.name) + ' is <b>' + (!a ? 'thinking' : d.phase === 'do' && atText[a.type] ? atText[a.type] : doingText[a.type]) + '</b>'
@@ -177,6 +179,7 @@ function drawMap(d) {
 }
 
 export function renderPanel() {
+  $('clock').textContent = clockLabel();
   renderColony();
   renderMind(sim.selected);
 }

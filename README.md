@@ -1,6 +1,35 @@
 # Dodo island
 
-A small 3D virtual island with a dodo that has a simple AI of its own. Single static page, no build step: open `index.html` in a browser (three.js r128 loads from cdnjs).
+A small 3D virtual island with a dodo that has a simple AI of its own. Static site, no build step; three.js r128 loads from cdnjs.
+
+## Running it
+
+The code is split into ES modules, which browsers won't load from `file://`, so serve the folder:
+
+```bash
+python3 -m http.server 8000
+```
+
+Then open http://localhost:8000.
+
+## Files
+
+| File | What it does |
+| --- | --- |
+| `index.html` | Page markup; loads three.js, then `js/main.js` |
+| `css/style.css` | Styles |
+| `js/main.js` | Entry point: simulation step and frame loop |
+| `js/state.js` | Shared state: sim clock and speed, the dodo's body (`S`) |
+| `js/scene.js` | Renderer, camera, lights, mesh helper |
+| `js/world.js` | Island, landmarks, berry regrowth, walkability |
+| `js/fruit.js` | Fruit the player drops |
+| `js/dodo-model.js` | The dodo's 3D model and animation pose |
+| `js/memory.js` | What the dodo knows (`M`) and perception |
+| `js/brain.js` | Decision-making: lists options and scores them. The place to plug in a neural network |
+| `js/behaviour.js` | Carries out the chosen action, drains needs, learning from outcomes |
+| `js/ui.js` | The "Dodo's mind" panel and map |
+| `js/controls.js` | Camera orbit, taps and buttons |
+| `js/util.js` | Small helpers |
 
 ## The dodo's AI
 

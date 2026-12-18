@@ -1,0 +1,29 @@
+:root{color-scheme:light dark;--ink:#16323a;--card:rgba(255,255,255,.9)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:#8fd3e8;font:16px/1.4 Fredoka,system-ui,sans-serif;color:var(--ink)}
+canvas{display:block}
+#world{touch-action:none;cursor:grab}
+#world:active{cursor:grabbing}
+header{position:fixed;left:16px;top:16px;right:16px;display:flex;gap:12px;align-items:flex-start;justify-content:space-between;pointer-events:none;flex-wrap:wrap}
+h1{margin:0;font-size:clamp(28px,5vw,44px);line-height:1.05;font-weight:600;color:#fff;text-shadow:0 2px 0 #3a8aa3}
+.panel{pointer-events:auto;background:var(--card);border-radius:16px;padding:10px 14px;box-shadow:0 6px 20px rgba(10,50,60,.18);color:#16323a;width:min(310px,100%);max-height:calc(100vh - 110px);overflow:auto}
+summary{cursor:pointer;font-weight:600;font-size:17px;min-height:28px}
+#status{font-size:15px}
+#status b{color:#e2562f}
+#thought{margin:6px 0 8px;padding:8px 10px;background:#eef6f8;border-radius:12px;font-size:14px;font-style:italic}
+.bar{display:flex;gap:8px;align-items:center;margin-top:4px;font-size:14px}
+.bar span:first-child{width:52px}
+.meter{flex:1;height:8px;background:#d6e8ec;border-radius:9px;overflow:hidden}
+.meter i{display:block;height:100%;transition:width .3s}
+#food{background:#f2a43a}#energy{background:#4aa3c7}
+#map{width:150px;height:150px;margin:10px auto 4px;border-radius:50%}
+h2{font-size:14px;margin:8px 0 2px;color:#3a8aa3;font-weight:600}
+ul{margin:0;padding:0 0 0 18px;font-size:14px}
+li{margin:2px 0}
+#log li:first-child{color:#e2562f}
+footer{position:fixed;left:16px;right:16px;bottom:16px;display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:center;pointer-events:none}
+button{pointer-events:auto;font:inherit;font-size:16px;min-height:44px;padding:0 18px;border:0;border-radius:22px;background:#fff;color:#16323a;box-shadow:0 4px 0 #3a8aa3;cursor:pointer}
+button:active{transform:translateY(2px);box-shadow:0 2px 0 #3a8aa3}
+button:focus-visible,summary:focus-visible{outline:3px solid #e2562f;outline-offset:2px}
+.hint{pointer-events:none;background:rgba(22,50,58,.7);color:#fff;border-radius:14px;padding:6px 12px;font-size:14px}
+#loading{position:fixed;inset:0;display:grid;place-items:center;color:#fff;font-size:22px}

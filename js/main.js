@@ -5,7 +5,7 @@ import { sea, updateWorld } from './world.js';
 import { sim, note } from './state.js';
 import { pose } from './dodo-model.js';
 import { updateFruit } from './fruit.js';
-import { updateDodo, hearThud, think, asleep } from './behaviour.js';
+import { updateDodo, hearThud, think, asleep, care } from './behaviour.js';
 import { weather, KINDS, updateWeather, drawWeather } from './weather.js';
 import { updateCrafts } from './crafts.js';
 import { foundColony, updateEggs, newcomers, averageTraits, grown } from './colony.js';
@@ -32,6 +32,7 @@ function update(dt) {
   for (const f of updateFruit(dt))
     for (const d of sim.colony) if (dist(d.x, d.z, f.position.x, f.position.z) < HEARING) hearThud(d, f);
   for (const d of sim.colony.slice()) updateDodo(d, dt);
+  care();
   updateEggs();
   newcomers();
   if (sim.time >= nextSample) {

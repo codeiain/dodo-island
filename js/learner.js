@@ -17,7 +17,8 @@ export const WEATHER_INPUTS = ['rain', 'storm', 'heat', 'cold']; // sunny = all 
 // and for a fight: rival's size relative to his, rival's energy, whether that rival beat him before, whether it's over food
 // plus warmth, wetness, whether the other dodo is family, and how much fuel a fire has
 // plus daylight and whether the sun is rising or setting
-export const N_FEATURES = TYPES.length + 9 + WEATHER_INPUTS.length + 1 + 5 + 5 + 4 + 2 + 3 + 4 + 4 + 2;
+// plus his longing to breed
+export const N_FEATURES = TYPES.length + 9 + WEATHER_INPUTS.length + 1 + 5 + 5 + 4 + 2 + 3 + 4 + 4 + 2 + 1;
 // Chance of a random choice, so he keeps trying new things: high when young, settling to 8%.
 export const exploreRate = d => Math.max(0.06, 0.35 - d.L.decisions / 250);
 const GAMMA = 0.9, LR = 0.01, BATCH = 32, BUFFER = 3000;
@@ -28,17 +29,21 @@ const GAMMA = 0.9, LR = 0.01, BATCH = 32, BUFFER = 3000;
 // tiredness penalties makes dying (which ends them) look almost as good as living.
 export const REWARD = {
   alive: 0.05,       // per second alive
-  death: -12, collapse: -1.5, mate: 2, bite: 0.3, nest: 0.4, built: 1, // built: × the hut's new tier
+  // The urge to breed has to outweigh what an egg costs him (food), as in real animals.
+  death: -12, collapse: -1.5, mate: 5, bite: 0.3, nest: 0.4, built: 1, // built: × the hut's new tier
   tinker: 0.3,       // making something better than what he started with (an urge to play and improve)
   fire: 1,           // making or capturing fire (it feels good: warm, bright)
   teach: 0.15,       // showing another dodo a skill; doubled for family (like a parent's drive)
   coldPain: 0.4,     // per second, growing as warmth falls below 0.6
   wetMisery: 0.1,    // per second × wetness
+  longing: 0.15,     // per second × longing: the urge to breed, relieved by mating
   beaten: -1,        // pain of losing a fight
   brawl: -0.2,       // effort of fighting, even when he wins
   hungerPain: 0.5,   // per second, growing as food falls below 30
   tiredPain: 0.2,    // per second, growing as energy falls below 20
 };
+// How much he feels for others, by closeness: himself first, then family, then the colony.
+export const CARE = { family: 0.5, colony: 0.1 };
 
 // `heritage`: experiences passed down from parents (what they lived through),
 // so a chick learns from them as well as from its own life.
@@ -67,7 +72,7 @@ export function study(d) { if (d.L.buffer.length) replay(d.L); }
 
 // How good his state is: 0 when fed and rested, more negative as either runs low.
 // Hunger weighs double: an empty stomach kills, tiredness only slows him down.
-const wellbeing = d => -2 * ((1 - d.food / 100) ** 2) - ((1 - d.energy / 100) ** 2);
+export const wellbeing = d => -2 * ((1 - d.food / 100) ** 2) - ((1 - d.energy / 100) ** 2);
 
 function remember(d, next) {
   const L = d.L, p = L.pending;

@@ -2,7 +2,7 @@
 import { THREE, rand, spot } from './util.js';
 import { scene, mesh } from './scene.js';
 import { freeNear } from './world.js';
-import { sim, START_DODOS, CAP, MATURE, HATCH_TIME } from './state.js';
+import { sim, START_DODOS, MATURE, HATCH_TIME } from './state.js';
 import { randomGenes, breed, TRAITS } from './genes.js';
 import { buildModel, removeModel } from './dodo-model.js';
 import { newMemory, learn } from './memory.js';
@@ -39,6 +39,7 @@ export function createDodo(genes, x, z, gen = 1, parents = null, heritage = [], 
     warmth: 1,        // 1 = warm; cold weather draws it down, and too cold for too long kills
     wet: 0,           // 0 = dry; rain soaks him, which makes the cold much worse
     chilled: 0,       // seconds spent dangerously cold
+    longing: 0,       // 0..1: grows while he's grown up and free to breed, eased by mating
     parentIds,
     fights: { won: 0, lost: 0 },
     mem: newMemory(),
@@ -52,17 +53,19 @@ export function createDodo(genes, x, z, gen = 1, parents = null, heritage = [], 
   return d;
 }
 
-// Grown up, well fed, rested, not recently a parent, and there's room on the island.
+// Grown up, well fed, rested, not recently a parent. No limit on colony size: food is the only limit.
 export function canMate(d) {
   return age(d) >= MATURE && d.food > 45 && d.energy > 35 && sim.time >= d.mateReadyAt
-    && sim.colony.length + sim.eggs.length < CAP && !(d.act && d.act.type === 'sleep' && d.phase === 'do');
+    && !(d.act && d.act.type === 'sleep' && d.phase === 'do');
 }
 
 export function removeDodo(d) {
   removeModel(d.model);
   sim.colony = sim.colony.filter(o => o !== d);
-  sim.lastBrain = d.L.net;
-  sim.lastHeritage = heritageOf(d);
+  // Hall of fame: remember the brain and experiences of the most successful
+  // dodo so far (chicks count most, then days lived), for newcomers to inherit.
+  const fitness = d.children * 2 + (sim.time - d.born) / 120;
+  if (fitness > (sim.bestFitness || 0)) { sim.bestFitness = fitness; sim.lastBrain = d.L.net; sim.lastHeritage = heritageOf(d); sim.bestName = d.name; }
   if (sim.selected === d) sim.selected = sim.colony[0] || null;
 }
 
@@ -105,7 +108,7 @@ export function averageTraits(list) {
 export function foundColony() {
   for (const d of sim.colony.slice()) removeModel(d.model);
   for (const e of sim.eggs) scene.remove(e.mesh);
-  Object.assign(sim, { colony: [], eggs: [], selected: null, history: [], lastBrain: null, lastHeritage: [],
+  Object.assign(sim, { colony: [], eggs: [], selected: null, history: [], lastBrain: null, lastHeritage: [], bestFitness: 0, bestName: null,
     stats: { born: 0, starved: 0, old: 0, maxGen: 1, newcomers: 0, cracked: 0, stoneCracks: 0, huts: 0, fights: 0, maxTier: 0, bestTool: null, froze: 0, fires: 0, taught: 0, lessons: 0, taughtSkills: [] } });
   resetCrafts();
   for (let i = 0; i < START_DODOS; i++) {
@@ -117,13 +120,11 @@ export function foundColony() {
 
 // With fewer than two dodos left nobody can breed, so a newcomer washes ashore.
 // Its traits are random, but its brain and experiences are copied (brain with
-// mutations) from the last dodo to die, so the colony's learning isn't lost.
+// mutations) from the most successful dodo so far, so the colony's best learning isn't lost.
 // You add a dodo near (x, z). It has random traits, and a brain copied (with
 // mutations) from a random member of the colony, with some of that dodo's
 // experiences, so it has a fair chance. No memories of the island, no skills.
-// Returns null when the island is full.
 export function addDodo(x, z) {
-  if (sim.colony.length + sim.eggs.length >= CAP) return null;
   const g = randomGenes(), model = sim.colony[(Math.random() * sim.colony.length) | 0];
   if (model) { g.brain = model.L.net.nH; g.net = model.L.net.clone().mutate(0.1, 0.05); }
   const p = freeNear(x, z);

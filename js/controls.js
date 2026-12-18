@@ -6,8 +6,6 @@ import { sim, events } from './state.js';
 import { dropFruit } from './fruit.js';
 import { start, asleep } from './behaviour.js';
 import { foundColony, addDodo } from './colony.js';
-import { CAP } from './state.js';
-import { weather, KINDS, ORDER, setWeather } from './weather.js';
 
 export const cam = { yaw: 0.6, pitch: 0.6, dist: 20, fx: 0, fz: 0 };
 let moved = 0;
@@ -71,28 +69,10 @@ document.getElementById('call').onclick = () => {
 const speeds = [1, 3, 8, 20];
 const speedBtn = document.getElementById('speed');
 speedBtn.onclick = () => { sim.speed = speeds[(speeds.indexOf(sim.speed) + 1) % speeds.length]; speedBtn.textContent = 'Speed ×' + sim.speed; };
-// Weather: one button per kind, plus Auto (changes by itself every 1–3 minutes).
-const wx = document.getElementById('weather');
-wx.innerHTML = ORDER.map(k => `<button data-w="${k}">${KINDS[k].label}</button>`).join('') + '<button data-w="auto">Auto</button>';
-function showWeather() {
-  for (const b of wx.children) b.setAttribute('aria-pressed', b.dataset.w === 'auto' ? weather.auto : !weather.auto && b.dataset.w === weather.kind);
-}
-wx.addEventListener('click', e => {
-  const b = e.target.closest('button');
-  if (!b) return;
-  if (b.dataset.w === 'auto') { weather.auto = !weather.auto; weather.nextChange = sim.time; }
-  else { weather.auto = false; setWeather(b.dataset.w); }
-  showWeather();
-});
-showWeather();
-// Start over with four new random founders.
 // Add a dodo where you're looking, and follow it.
 const addBtn = document.getElementById('add');
 addBtn.onclick = () => {
-  const d = addDodo(cam.fx, cam.fz);
-  if (d) { sim.selected = d; return; }
-  addBtn.textContent = `Island full (${CAP})`;
-  setTimeout(() => { addBtn.textContent = 'Add dodo'; }, 2000);
+  sim.selected = addDodo(cam.fx, cam.fz);
 };
 document.getElementById('forget').onclick = () => { events.length = 0; foundColony(); };
 

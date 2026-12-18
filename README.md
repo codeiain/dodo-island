@@ -47,17 +47,17 @@ Then open http://localhost:8000.
   - Size: survives starving longer, but needs more food
   - Beak skill: better at fine beak work, but costs extra food
   - Brain size: learns more from each experience, but burns more food
-- **Mating:** adults (90 s+) who are reasonably fed and rested and not recently parents can court a nearby willing partner. They lay an egg that hatches after 20 s. Mating costs food and has a 2-minute cooldown. The island holds at most 12 dodos and eggs.
+- **Mating:** adults (90 s+) who are reasonably fed and rested and not recently parents can court a willing partner (mating calls carry across the whole island). They lay an egg that hatches after 20 s. Mating costs 10 food and has a 2-minute cooldown. There's no limit on colony size: food is the only limit.
 - **Crossover and mutation:** each child trait is a random blend of the parents' values, with a 40% chance of a mutation. The child's brain takes each hidden neuron whole from one parent's current network (so what the parents learned in life is passed on), then 10% of weights are nudged slightly.
 - **Selection is natural:** there's no fitness score. Food is scarce (see Competition), so dodos starve when the colony outgrows its food, and those that survive long enough to mate pass on their genes. Dodos also die of old age (9–13 minutes). Colonies start with 6 founders.
 - **Memories aren't inherited:** every chick starts out knowing nothing about the island.
 - **Learning from parents:** a chick inherits its parents' brains and also a sample of their remembered experiences (600 between them), which its network keeps training on. That lets each generation start from what the last one lived through.
-- **Newcomers:** if fewer than two dodos (and eggs) are left, a newcomer washes ashore with random traits and a copy of the last dodo's brain and experiences.
+- **Newcomers:** if fewer than two dodos (and eggs) are left, a newcomer washes ashore with random traits and a copy of the brain and experiences of the most successful dodo so far (a hall of fame: chicks count most, then days lived).
 - 
 
 ## Weather
 
-Pick it with the weather buttons, or **Auto** to let it change by itself every 1–3 minutes. Each kind favours different genes and behaviour:
+The weather is always automatic: it changes to a random kind after a random spell (usually a minute or two, sometimes half a minute, at most six). Sunny comes up twice as often as each other kind, so about a third of the time. The current weather shows next to the clock. Each kind favours different genes and behaviour:
 
 | Weather | Effect | Under a palm |
 | --- | --- | --- |
@@ -108,6 +108,7 @@ There are no recipes. Every item is five numbers: **hard, sharp, long, heavy, bi
 - **Wetness** comes from rain and storms unless under cover, and dries in shelter, sun or by a fire.
 - **Ways to keep warm, all learned:** shelter, **huddling** close to other dodos (each one nearby slows heat loss), and sitting by a **fire**.
 - **Family:** dodos know their parents, children and siblings (a network input for fights, mating, huddling and teaching).
+- **Self, then family, then colony:** each dodo feels how others are doing, weighted by closeness: family at half its own weight, the rest of the colony at a tenth. A family member eating or getting warm feels good, their hunger or cold feels bad, and an untimely death brings grief (strong for family, slight for others). Family can share a bush; strangers can't.
 
 ## Culture: skills and teaching
 
@@ -123,7 +124,7 @@ There are no recipes. Every item is five numbers: **hard, sharp, long, heavy, bi
 ## Each dodo's AI
 
 - **The network is the whole brain.** There are no hand-written instincts. Each option (eat fruit, forage at a bush, explore, sleep, shelter, court, pick up, crack, build, …) is valued by the dodo's own neural network (65 inputs → a hidden layer whose size is a gene → 1), and it picks the highest, or a random one now and then (35% when newly hatched, settling to 8%; a random try picks a kind of action first) so it keeps learning. It trains in life by Q-learning with experience replay.
-- **Innate signals** (what it feels, not what to do): a small reward for every second alive (otherwise a life of hunger and tiredness penalties makes dying look almost as good as living), wellbeing from food and energy (hunger weighs double), a taste reward per bite, hunger pain growing below 30 food, tiredness pain below 20 energy, pain from losing a fight, +2 for mating, −1.5 for collapsing from exhaustion, −12 for starving or freezing to death, cold pain, wet misery, a tinkering urge (making something better than what it started with), the warmth of making fire, and a teaching urge. The network also trains between decisions, every 2 s.
+- **Innate signals** (what it feels, not what to do): a small reward for every second alive (otherwise a life of hunger and tiredness penalties makes dying look almost as good as living), wellbeing from food and energy (hunger weighs double), a taste reward per bite, hunger pain growing below 30 food, tiredness pain below 20 energy, pain from losing a fight, +5 for mating (a strong urge, bigger than what an egg costs), a longing to breed that builds over a day once grown and is eased by mating, −1.5 for collapsing from exhaustion, −12 for starving or freezing to death, cold pain, wet misery, a tinkering urge (making something better than what it started with), the warmth of making fire, and a teaching urge. The network also trains between decisions, every 2 s.
 - **Physical limits:** too hungry to sleep below 10 food; mating needs a willing partner in sight or within earshot of a mating call (30 m).
 - Inputs per option: its type, food, energy, distance, expected berries, whether the bush has been checked, run or walk, nap-by-palm, trust in thuds, how much has been explored, the weather, whether it's sheltered, what's in its beak, which item an option is about, its beak-skill gene, its practice, how far along a hut is, a hut's tier and whether its tool is up to the next one, the full properties of what it holds and of the item an option is about, what its held item is good for, its warmth and wetness, whether the other dodo is family, how lively a fire is, daylight and time of day, and for fights the rival's size, energy and record. New inputs go in `features()` in `brain.js`, with `N_FEATURES` in `learner.js` raised to match.
 - **Memory and perception:** each dodo only knows what it has seen (within its sight, less in rain and storms). It learns which bushes grow berries and how fast, where naps are restful, and that a thud from the sky means fruit.
@@ -132,4 +133,4 @@ There are no recipes. Every item is five numbers: **hard, sharp, long, heavy, bi
 ## Controls
 
 - Tap a dodo (or pick one in the Colony panel) to follow it and see its mind; tap the ground to drop fruit; drag to orbit, scroll or pinch to zoom.
-- **Weather** buttons (Sunny, Rain, Storm, Heatwave, Cold snap, Auto), **Call dodo** calls the one you're following, **Speed ×1/×3/×8/×20** to watch evolution faster, **Add dodo** adds a dodo where you're looking (random traits, a brain and some experiences copied from a random colony member, no memories or skills; up to the island's limit of 12), **New colony** to start again with six random founders.
+- **Call dodo** calls the one you're following, **Speed ×1/×3/×8/×20** to watch evolution faster, **Add dodo** adds a dodo where you're looking (random traits, a brain and some experiences copied from a random colony member, no memories or skills), **New colony** to start again with six random founders.

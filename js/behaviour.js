@@ -1,14 +1,14 @@
 // Carrying out actions (walking, eating, foraging, sleeping, courting), the
 // body's needs, and death. Every function works on one dodo `d`.
 import { rand, dist } from './util.js';
-import { sim, note, CAP, MATE_COOLDOWN, STARVE_LIMIT } from './state.js';
+import { sim, note, MATURE, MATE_COOLDOWN, STARVE_LIMIT } from './state.js';
 import { things, blocked, MAX_BERRIES } from './world.js';
 import { learn, perceive, avoid } from './memory.js';
 import { choose, busyAtBush } from './brain.js';
-import { record, reward, lifeEnded, study, tagSkill, REWARD } from './learner.js';
+import { record, reward, lifeEnded, study, tagSkill, wellbeing, REWARD, CARE } from './learner.js';
 import { eatFruit } from './fruit.js';
 import { effects, weather, shelterLevel } from './weather.js';
-import { daylight, days } from './daynight.js';
+import { daylight, days, DAY } from './daynight.js';
 import { addItem, takeItem, onGround, shelters, startShelter, deposit, work, combine, wear, scatter, shelterTier, POWER, MATERIALS, bestPower, fires, feedFire, nearFire } from './crafts.js';
 const PROPS0 = { hard: 0, sharp: 0, long: 0, heavy: 0, bind: 0 }; // an empty beak
 import { canMate, layEgg, removeDodo, age, grown, kin } from './colony.js';
@@ -382,7 +382,8 @@ function forage(d, a) {
   dropCarry(d);
   // One dodo per bush: if someone's already eating here, he can't just join in.
   if (!a.checked && d.pt < 0.1) {
-    const occ = sim.colony.find(o => o !== d && busyAtBush(o) && o.act.ref.t === t && o.pt > d.pt);
+    // ...unless it's family: family can share.
+    const occ = sim.colony.find(o => o !== d && !kin(d, o) && busyAtBush(o) && o.act.ref.t === t && o.pt > d.pt);
     if (occ) { d.thought = `${occ.name} is already eating at ${t.name}!`; finish(d); return; }
   }
   if (!a.checked) {
@@ -433,15 +434,11 @@ function court(d, a) {
   const p = a.ref;
   if (!sim.colony.includes(p)) { finish(d); return; }
   if (d.pt > 2.5) {
-    if (sim.colony.length + sim.eggs.length >= CAP) {
-      d.thought = 'No room on the island for another chick.';
-      finish(d); if (p.act && p.act.type === 'court') finish(p);
-      return;
-    }
     layEgg(d, p);
     for (const x of [d, p]) {
-      x.food = Math.max(0, x.food - 15);
+      x.food = Math.max(0, x.food - 10); // making an egg costs food
       x.mateReadyAt = sim.time + MATE_COOLDOWN;
+      x.longing = 0;
       reward(x, REWARD.mate);
     }
     learn(d, `Laid an egg with ${p.name}`); learn(p, `Laid an egg with ${d.name}`);
@@ -494,6 +491,12 @@ function doing(d, a, dt) {
 function die(d, cause) {
   dropCarry(d);
   lifeEnded(d, cause === 'old' ? 0 : REWARD.death);
+  // Grief: family feel an untimely death deeply, the colony a little.
+  if (cause !== 'old') for (const o of sim.colony) if (o !== d) {
+    const family = kin(o, d);
+    reward(o, REWARD.death * (family ? CARE.family : CARE.colony));
+    if (family) learn(o, `${d.name} ${cause === 'starved' ? 'starved' : 'froze'}. I miss them.`);
+  }
   if (cause === 'starved') sim.stats.starved++; else if (cause === 'froze') sim.stats.froze++; else sim.stats.old++;
   note(`${d.name} (gen ${d.gen}) ${cause === 'starved' ? 'starved' : cause === 'froze' ? 'froze to death' : 'died of old age'} aged ${days(age(d)).toFixed(1)} days`
     + (d.children ? `, leaving ${d.children} egg${d.children > 1 ? 's' : ''}` : ''));
@@ -525,6 +528,20 @@ function updateWarmth(d, dt, a) {
   reward(d, -REWARD.wetMisery * d.wet * dt);
 }
 
+// Caring: each dodo feels how others are doing, weighted by closeness: family
+// at half his own weight, the rest of the colony at a tenth. So a family member
+// eating or getting warm feels good to him, and their hunger feels bad.
+export function care() {
+  const now = new Map(sim.colony.map(d => [d, wellbeing(d) - (1 - d.warmth) * 0.5]));
+  const change = new Map(sim.colony.map(d => [d, d.wbLast === undefined ? 0 : now.get(d) - d.wbLast]));
+  for (const d of sim.colony) {
+    let felt = 0;
+    for (const o of sim.colony) if (o !== d) felt += change.get(o) * (kin(d, o) ? CARE.family : CARE.colony);
+    if (felt) reward(d, felt * 10);
+  }
+  for (const d of sim.colony) d.wbLast = now.get(d);
+}
+
 // One simulation step for one dodo.
 export function updateDodo(d, dt) {
   const g = d.genes, a = d.act, w = effects(d);
@@ -547,6 +564,9 @@ export function updateDodo(d, dt) {
   }
   reward(d, REWARD.alive * dt);
   if (d.food < 30) reward(d, -REWARD.hungerPain * (1 - d.food / 30) * dt);
+  // The urge to breed builds over about a day once he's grown and free to.
+  if (age(d) >= MATURE && sim.time >= d.mateReadyAt) d.longing = Math.min(1, d.longing + dt / DAY);
+  if (d.longing > 0) reward(d, -REWARD.longing * d.longing * dt);
   if (d.energy < 20 && !sleeping) reward(d, -REWARD.tiredPain * (1 - d.energy / 20) * dt);
   d.starving = d.food === 0 ? d.starving + dt : 0;
   if (d.starving > STARVE_LIMIT * g.size) { die(d, 'starved'); return; }

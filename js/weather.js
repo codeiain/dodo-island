@@ -22,7 +22,7 @@ export const KINDS = {
 };
 export const ORDER = Object.keys(KINDS);
 
-export const weather = { kind: 'sunny', auto: false, nextChange: 0 };
+export const weather = { kind: 'sunny', nextChange: 0 }; // starts sunny; first change set below
 
 export function setWeather(kind) {
   if (kind === weather.kind) return;
@@ -30,13 +30,19 @@ export function setWeather(kind) {
   note(`The weather turns: ${KINDS[kind].label.toLowerCase()}`);
 }
 
-// Called each simulation step. Auto mode picks new weather every 1–3 minutes.
+// The weather changes by itself, to a random kind, after a random spell: most
+// spells last a minute or two, some only half a minute, a few six minutes.
+// Sunny comes up twice as often as each other kind (about a third of the time).
+const WEIGHT = { sunny: 2, rain: 1, storm: 1, heat: 1, cold: 1 };
+const spell = () => Math.min(360, 30 + -Math.log(1 - Math.random()) * 90);
+weather.nextChange = spell();
 export function updateWeather(dt) {
-  if (weather.auto && sim.time >= weather.nextChange) {
-    weather.nextChange = sim.time + 60 + Math.random() * 120;
-    const others = ORDER.filter(k => k !== weather.kind);
-    // Bad weather usually clears to sun; otherwise something else.
-    setWeather(weather.kind !== 'sunny' && Math.random() < 0.6 ? 'sunny' : others[(Math.random() * others.length) | 0]);
+  if (sim.time >= weather.nextChange) {
+    weather.nextChange = sim.time + spell();
+    const others = ORDER.filter(k => k !== weather.kind), total = others.reduce((s, k) => s + WEIGHT[k], 0);
+    let r = Math.random() * total, next = others[0];
+    for (const k of others) { r -= WEIGHT[k]; if (r <= 0) { next = k; break; } }
+    setWeather(next);
   }
   // Storms knock berries off the bushes now and then.
   if (weather.kind === 'storm') for (const t of things) if (t.fruitful && t.berries > 0 && Math.random() < dt * 0.01) t.berries--;

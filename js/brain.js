@@ -56,12 +56,12 @@ function exploreTarget(d) {
   return best;
 }
 
-// Nearest dodo that is also ready to mate: he can see it, or hear its mating call (30 m).
+// Nearest dodo that is also ready to mate: mating calls carry across the whole island.
 function partner(d) {
   let best = null, bd = 1e9;
   for (const o of sim.colony) if (o !== d && canMate(o) && !avoided(d, o)) {
     const dd = dist(o.x, o.z, d.x, d.z);
-    if (dd < Math.max(30, d.genes.sight) && dd < bd) { bd = dd; best = o; }
+    if (dd < bd) { bd = dd; best = o; } // mating calls carry across the island
   }
   return best;
 }
@@ -277,6 +277,7 @@ function features(d, o) {
   f[i++] = d.wet;
   f[i++] = daylight();
   f[i++] = sunHeight();
+  f[i++] = d.longing;
   const other = o.type === 'fight' || o.type === 'mate' || o.type === 'teach' || (o.type === 'huddle' && !o.fire) ? o.ref : null;
   f[i++] = other && kin(d, other) ? 1 : 0;                                       // family?
   f[i++] = (o.type === 'huddle' && o.fire) || o.type === 'stoke' ? Math.min(1, o.ref.fuel / 300) : 0; // how lively the fire is

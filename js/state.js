@@ -13,7 +13,6 @@ export const sim = {
 };
 
 export const START_DODOS = 6;   // dodos at the start of a colony
-export const CAP = 12;          // most dodos (and eggs) the island holds
 export const MATURE = 90;       // seconds old before a dodo can mate
 export const MATE_COOLDOWN = 120;
 export const HATCH_TIME = 20;

@@ -19,7 +19,7 @@ if (innerWidth > 900) { $('mind').open = true; $('colonyPanel').open = true; }
 let rosterKey = '';
 function renderColony() {
   const s = sim.stats;
-  $('pop').textContent = `Weather: ${KINDS[weather.kind].label}${weather.auto ? ' (auto)' : ''}. ${sim.colony.length} dodo${sim.colony.length === 1 ? '' : 's'}, ${sim.eggs.length} egg${sim.eggs.length === 1 ? '' : 's'}. `
+  $('pop').textContent = `${sim.colony.length} dodo${sim.colony.length === 1 ? '' : 's'}, ${sim.eggs.length} egg${sim.eggs.length === 1 ? '' : 's'}. `
     + `Generation ${s.maxGen} reached. ${s.born} hatched, ${s.starved} starved, ${s.old} died of old age`
     + (s.newcomers ? `, ${s.newcomers} newcomer${s.newcomers > 1 ? 's' : ''}` : '') + '. '
     + `Huts: ${s.huts} built, ${shelters.filter(h => h.tier >= 1).length} standing (best tier ${s.maxTier || (s.huts ? 1 : 0)}), ${shelters.filter(h => h.tier < 1).length} being built. `
@@ -179,7 +179,7 @@ function drawMap(d) {
 }
 
 export function renderPanel() {
-  $('clock').textContent = clockLabel();
+  $('clock').textContent = clockLabel() + ' · ' + KINDS[weather.kind].label;
   renderColony();
   renderMind(sim.selected);
 }

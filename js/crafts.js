@@ -24,7 +24,7 @@
 // more, restore more sleep and last longer. Huts belong to the whole colony.
 import { THREE, rand, dist } from './util.js';
 import { scene, mesh } from './scene.js';
-import { R, things, freeNear } from './world.js';
+import { R, things, freeNear, biomeAt } from './world.js';
 
 export const PROPS = ['hard', 'sharp', 'long', 'heavy', 'bind'];
 const RAW = {
@@ -175,7 +175,7 @@ export function combine(held, target, skill, dry = true) {
 // ---- Shelters ----
 // A site starts at tier 0 (being built) and becomes a tier-1 hut. To go up a
 // tier it needs a stock of materials and then a dodo working it with a tool.
-export const needFor = t => t <= 1 ? { stick: 3, leaf: 2, fiber: 0 } : { stick: t + 2, leaf: t + 1, fiber: t - 1 };
+export const needFor = t => t <= 1 ? { stick: 2, leaf: 1, fiber: 0 } : { stick: t + 2, leaf: t + 1, fiber: t - 1 };
 export const toolNeed = t => t <= 1 ? 0 : 1 - 0.8 ** (t - 1); // chopping power needed to reach tier t
 export const radius = s => 2.2 + 0.3 * Math.max(0, s.tier - 1);
 export const shelters = [];
@@ -247,7 +247,7 @@ export const shelterTier = (x, z) => shelters.reduce((m, s) => s.tier >= 1 && di
 
 // ---- Fire ----
 export const FUEL = { stick: 120, leaf: 40, fiber: 40 }; // seconds of burning each adds
-export const FIRE_RADIUS = 3.5;
+export const FIRE_RADIUS = 4.5;
 export const fires = [];
 export function lightFire(x, z, fuel) {
   const group = new THREE.Group();
@@ -261,10 +261,12 @@ export function lightFire(x, z, fuel) {
   fires.push(f); return f;
 }
 export const nearFire = (x, z) => fires.some(f => dist(f.x, f.z, x, z) < FIRE_RADIUS);
+// Close to a pond (within 2 m of its edge): water cools the air around it.
+export const nearWater = (x, z) => things.some(t => t.kind === 'pond' && dist(t.x, t.z, x, z) < t.r + 2);
 export function feedFire(f, kind) { f.fuel = Math.min(600, f.fuel + FUEL[kind]); }
-function updateFires(dt, kind) {
-  const burn = kind === 'storm' ? 4 : kind === 'rain' ? 2 : 1;
+function updateFires(dt, weatherAt) {
   for (const f of fires.slice()) {
+    const k = weatherAt(f.x, f.z), burn = k === 'storm' ? 4 : k === 'rain' ? 2 : 1;
     f.fuel -= dt * burn;
     const s = Math.max(0.3, Math.min(1.3, f.fuel / 120));
     f.flame.scale.set(s, s * (0.9 + Math.random() * 0.2), s); f.core.scale.setScalar(s);
@@ -274,17 +276,22 @@ function updateFires(dt, kind) {
 
 // ---- Simulation ----
 // Island-wide caps on loose materials (scarce for a big island with five colonies).
-const CAP = { stick: 30, leaf: 24, coconut: 16, fiber: 12, stone: 30 };
+const CAP = { stick: 30, leaf: 24, coconut: 24, fiber: 12, stone: 30 };
 let spawnT = 0;
-// `kind` is the weather: storms speed up decay and knock coconuts down; lightning
-// and heatwaves can start fires. Returns colony news, if any.
-export function updateCrafts(dt, kind) {
-  const news = [], storm = kind === 'storm';
-  updateFires(dt, kind);
-  if ((storm && Math.random() < dt / 400) || (kind === 'heat' && Math.random() < dt / 600)) {
-    const pool = things.filter(t => t.kind === (storm ? 'palm' : 'bush')), t = pool[(Math.random() * pool.length) | 0];
-    if (t) { const p = near(t, 1.4, 2.4); lightFire(p.x, p.z, storm ? 240 : 150); news.push(storm ? 'Lightning set a fire!' : 'A bush caught fire in the heat!'); }
+// `weatherAt(x, z)` gives the local weather: storms speed up hut decay and knock
+// coconuts down; lightning and heatwaves can start fires. Returns colony news, if any.
+export function updateCrafts(dt, weatherAt) {
+  const news = [];
+  updateFires(dt, weatherAt);
+  // Lightning (in storms) and heat (in heatwaves) now and then set a tree or bush alight, in that biome.
+  if (Math.random() < dt / 120) {
+    const t = things[(Math.random() * things.length) | 0], k = weatherAt(t.x, t.z);
+    if ((k === 'storm' && t.kind === 'palm' && Math.random() < 0.3) || (k === 'heat' && t.kind === 'bush' && Math.random() < 0.2)) {
+      const p = near(t, 1.4, 2.4); lightFire(p.x, p.z, k === 'storm' ? 240 : 150);
+      news.push(k === 'storm' ? `Lightning set a fire in the ${biomeAt(t.x, t.z) === 'grass' ? 'grassland' : biomeAt(t.x, t.z)}!` : 'A bush caught fire in the heat!');
+    }
   }
+  const storm = things.some(t => t.kind === 'palm' && weatherAt(t.x, t.z) === 'storm');
   spawnT += dt;
   if (spawnT > 2) { // every 2 s, maybe a new material: a stick every ~40 s, a leaf every ~50 s; fibre and stones rarely
     spawnT = 0;
@@ -295,13 +302,13 @@ export function updateCrafts(dt, kind) {
     const reeds = bushes.filter(t => t.biome === 'wetland');
     drop('stick', Math.random() < 0.6 ? palms : bushes, 0.2);
     drop('leaf', Math.random() < 0.5 ? palms : bushes, 0.16);
-    drop('coconut', palms.filter(t => t.name.startsWith('Palm')), storm ? 0.8 : 0.3);
+    drop('coconut', palms.filter(t => t.name.startsWith('Palm')), storm ? 0.9 : 0.45);
     drop('fiber', Math.random() < 0.6 && reeds.length ? reeds : bushes, 0.05);
     drop('stone', rocks, 0.02);
   }
   for (const s of shelters.slice()) {
     if (s.tier >= 1) {
-      s.health -= dt / (900 * s.tier) * (storm ? 3 : 1); // better huts last longer
+      s.health -= dt / (900 * s.tier) * (weatherAt(s.x, s.z) === 'storm' ? 3 : 1); // better huts last longer
       show(s);
       if (s.health <= 0) { scene.remove(s.group); shelters.splice(shelters.indexOf(s), 1); news.push(`A tier-${s.tier} hut fell apart`); }
     } else if ((s.idle += dt) > 1800) { // half-built and ignored for 30 minutes

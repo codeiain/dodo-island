@@ -3,7 +3,8 @@ import { esc, avg } from './util.js';
 import { sim, events } from './state.js';
 import { R, things, cells, CELL, BIOMES, biomeAt } from './world.js';
 import { explored } from './memory.js';
-import { weather, KINDS, sheltered } from './weather.js';
+import { weatherAt, KINDS, sheltered } from './weather.js';
+import { cam } from './controls.js';
 import { shelters, fires, powers } from './crafts.js';
 import { TRAITS, norm } from './genes.js';
 import { age, averageTraits, colonyOf, membersOf } from './colony.js';
@@ -109,7 +110,7 @@ function renderMind(d) {
   $('status').innerHTML = esc(d.name) + ' is <b>' + (!a ? 'thinking' : d.phase === 'do' && atText[a.type] ? atText[a.type] : doingText[a.type]) + '</b>'
     + (d.starving ? ' · starving!' : d.food < 25 ? ' · hungry' : '') + (d.parched ? ' · parched!' : d.water < 25 ? ' · thirsty' : '') + (d.energy < 25 ? ' · tired' : '')
     + (d.chilled ? ' · freezing!' : d.warmth < 0.5 ? ' · cold' : '') + (d.wet > 0.5 ? ' · soaked' : '')
-    + (weather.kind !== 'sunny' ? (sheltered(d) ? ' · sheltered' : ' · out in the ' + weatherWord[weather.kind]) : '');
+    + (weatherAt(d.x, d.z) !== 'sunny' ? (sheltered(d) ? ' · sheltered' : ' · out in the ' + weatherWord[weatherAt(d.x, d.z)]) : '');
   $('thought').textContent = d.thought;
   $('food').style.width = d.food + '%'; $('energy').style.width = d.energy + '%'; $('water').style.width = d.water + '%';
   $('warmth').style.width = d.warmth * 100 + '%'; $('wet').style.width = d.wet * 100 + '%';
@@ -196,7 +197,8 @@ function drawMap(d) {
 }
 
 export function renderPanel() {
-  $('clock').textContent = clockLabel() + ' · ' + KINDS[weather.kind].label;
+  // The weather where you're looking, and which biome that is.
+  $('clock').textContent = `${clockLabel()} · ${BIOMES[biomeAt(cam.fx, cam.fz)].label}: ${KINDS[weatherAt(cam.fx, cam.fz)].label}`;
   renderColony();
   renderMind(sim.selected);
 }

@@ -8,10 +8,10 @@
 // Shelter under a palm (within 2.7 m) or in a hut softens storm, rain and heat, and a little cold.
 import { THREE, dist } from './util.js';
 import { scene } from './scene.js';
-import { things, thingsNear, biomeAt, BIOMES } from './world.js';
-import { shelterTier, nearFire } from './crafts.js';
+import { things, thingsNear, biomeAt, BIOMES, BIOME_KEYS } from './world.js';
+import { shelterTier, nearFire, nearWater } from './crafts.js';
 import { daylight, dayPhase } from './daynight.js';
-import { sim, note } from './state.js';
+import { sim } from './state.js';
 
 export const KINDS = {
   sunny: { label: 'Sunny', sky: 0x8fd3e8, sun: 0.6, hemi: 0.55, regrow: 1 },
@@ -22,30 +22,35 @@ export const KINDS = {
 };
 export const ORDER = Object.keys(KINDS);
 
-export const weather = { kind: 'sunny', nextChange: 0 }; // starts sunny; first change set below
-
-export function setWeather(kind) {
-  if (kind === weather.kind) return;
-  weather.kind = kind;
-  note(`The weather turns: ${KINDS[kind].label.toLowerCase()}`);
-}
-
-// The weather changes by itself, to a random kind, after a random spell: most
-// spells last a minute or two, some only half a minute, a few six minutes.
-// Sunny comes up twice as often as each other kind (about a third of the time).
-const WEIGHT = { sunny: 2, rain: 1, storm: 1, heat: 1, cold: 1 };
+// Each biome has its own weather, with odds that suit it, changing on its own
+// random timer (most spells a minute or two, some half a minute, a few six).
+// Dodos feel the weather where they stand.
+const CLIMATE = {
+  grass:   { sunny: 3, rain: 1,   storm: 1,   heat: 1,   cold: 1 },
+  forest:  { sunny: 2, rain: 3,   storm: 1,   heat: 0.5, cold: 1 },
+  desert:  { sunny: 3, rain: 0.3, storm: 0.5, heat: 4,   cold: 0.5 },
+  tundra:  { sunny: 1.5, rain: 0.3, storm: 2, heat: 0,   cold: 4 },  // storms here are blizzards
+  wetland: { sunny: 2, rain: 4,   storm: 2,   heat: 0.5, cold: 0.5 },
+};
 const spell = () => Math.min(360, 30 + -Math.log(1 - Math.random()) * 90);
-weather.nextChange = spell();
+function pick(b, not) {
+  const w = CLIMATE[b], ks = ORDER.filter(k => k !== not && w[k] > 0), total = ks.reduce((s, k) => s + w[k], 0);
+  let r = Math.random() * total;
+  for (const k of ks) { r -= w[k]; if (r <= 0) return k; }
+  return ks[0];
+}
+export const weather = { byBiome: {} }; // biome -> { kind, nextChange }
+for (const b of BIOME_KEYS) weather.byBiome[b] = { kind: b === 'tundra' ? 'cold' : b === 'wetland' ? 'rain' : 'sunny', nextChange: spell() };
+export const weatherIn = b => weather.byBiome[b].kind;
+export const weatherAt = (x, z) => weatherIn(biomeAt(x, z));
+
 export function updateWeather(dt) {
-  if (sim.time >= weather.nextChange) {
-    weather.nextChange = sim.time + spell();
-    const others = ORDER.filter(k => k !== weather.kind), total = others.reduce((s, k) => s + WEIGHT[k], 0);
-    let r = Math.random() * total, next = others[0];
-    for (const k of others) { r -= WEIGHT[k]; if (r <= 0) { next = k; break; } }
-    setWeather(next);
+  for (const b of BIOME_KEYS) {
+    const w = weather.byBiome[b];
+    if (sim.time >= w.nextChange) { w.nextChange = sim.time + spell(); w.kind = pick(b, w.kind); }
   }
   // Storms knock berries off the bushes now and then.
-  if (weather.kind === 'storm') for (const t of things) if (t.fruitful && t.berries > 0 && Math.random() < dt * 0.01) t.berries--;
+  for (const t of things) if (t.fruitful && t.berries > 0 && weatherIn(t.biome) === 'storm' && Math.random() < dt * 0.01) t.berries--;
 }
 
 // How well sheltered he is: 0 in the open, 1 under a palm or in a tier-1 hut, higher in better huts.
@@ -57,7 +62,7 @@ export const sheltered = d => shelterLevel(d) > 0;
 //   still  energy cost of standing about    nap   how fast sleep restores energy
 //   sight  how far he sees
 export function effects(d) {
-  const lvl = shelterLevel(d), s = lvl > 0, k = weather.kind;
+  const lvl = shelterLevel(d), s = lvl > 0, k = weatherAt(d.x, d.z);
   let e;
   if (k === 'rain') e = { food: 1, move: 1.15, still: 1, nap: s ? 1 : 0.6, sight: 0.75 };
   else if (k === 'storm') e = { food: s ? 1 : 1.2, move: 1.4, still: s ? 1 : 1.4, nap: s ? 1 : 0.4, sight: 0.5 };
@@ -73,6 +78,8 @@ export function effects(d) {
   if (b.heat && !s) { e.move *= 1 + 0.3 * b.heat; e.still *= 1 + 0.4 * b.heat; }
   if (b.shade) { e.move = 1 + (e.move - 1) * 0.5; e.still = 1 + (e.still - 1) * 0.5; e.sight *= 0.8; } // trees soften sun and wind
   e.thirst = b.thirst * (k === 'heat' ? 1.5 : 1);
+  // Water is cold: in the heat (a heatwave or a hot biome), being by a pond takes most of the edge off.
+  if ((k === 'heat' || b.heat) && nearWater(d.x, d.z)) { e.move = 1 + (e.move - 1) * 0.4; e.still = 1 + (e.still - 1) * 0.4; e.thirst *= 0.8; }
   // Night: he sees far less (unless by a fire), and sleep restores more.
   const dark = 1 - daylight();
   if (!nearFire(d.x, d.z)) e.sight *= 1 - 0.55 * dark;
@@ -101,7 +108,8 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // Called each frame with real seconds and the point the camera looks at.
 export function drawWeather(dt, fx, fz) {
-  const k = KINDS[weather.kind], blend = Math.min(1, dt * 1.5);
+  // The sky shows the weather where you're looking.
+  const here = weatherAt(fx, fz), k = KINDS[here], blend = Math.min(1, dt * 1.5);
   // Day and night: the sun arcs over (rising in the east), the sky darkens to navy at night.
   const L = daylight(), a = dayPhase() * Math.PI * 2;
   sun.position.set(fx + Math.cos(a) * 40, Math.max(4, Math.sin(a) * 40), fz + 12);
@@ -110,16 +118,16 @@ export function drawWeather(dt, fx, fz) {
   scene.background.copy(skyColor); scene.fog.color.copy(skyColor);
   sun.intensity += (k.sun * L - sun.intensity) * blend;
   hemi.intensity += (k.hemi * (0.3 + 0.7 * L) - hemi.intensity) * blend;
-  if (weather.kind === 'storm' && !reduceMotion && Math.random() < dt * 0.15) flash = 1; // lightning
+  if (here === 'storm' && !reduceMotion && Math.random() < dt * 0.15) flash = 1; // lightning
   if (flash > 0) { hemi.intensity += flash * 1.4; flash = Math.max(0, flash - dt * 5); }
 
-  const wet = weather.kind === 'rain' || weather.kind === 'storm', snow = weather.kind === 'cold';
+  const wet = here === 'rain' || here === 'storm', snow = here === 'cold' || (here === 'storm' && biomeAt(fx, fz) === 'tundra');
   drops.visible = wet || snow;
   if (!drops.visible) return;
   dropMat.color.setHex(snow ? 0xffffff : 0xcfe3ee);
   dropMat.size = snow ? 0.16 : 0.06;
-  const fall = snow ? 2 : weather.kind === 'storm' ? 26 : 16, drift = weather.kind === 'storm' ? 6 : snow ? 0.6 : 1;
-  const shown = weather.kind === 'rain' ? N * 0.6 : N;
+  const fall = snow ? (here === 'storm' ? 6 : 2) : here === 'storm' ? 26 : 16, drift = here === 'storm' ? 6 : snow ? 0.6 : 1;
+  const shown = here === 'rain' ? N * 0.6 : N;
   geo.setDrawRange(0, shown);
   for (let i = 0; i < shown; i++) {
     let y = pos[i * 3 + 1] - fall * dt;

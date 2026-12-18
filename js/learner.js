@@ -31,7 +31,8 @@ const GAMMA = 0.9, LR = 0.01, BATCH = 32, BUFFER = 3000;
 export const REWARD = {
   alive: 0.05,       // per second alive
   // The urge to breed has to outweigh what an egg costs him (food), as in real animals.
-  death: -12, collapse: -1.5, mate: 5, bite: 0.3, nest: 0.4, built: 1, // built: × the hut's new tier
+  // nest/built/gatherNest: the nesting urge, as in real birds: collecting material, adding it, finishing a hut.
+  death: -12, collapse: -1.5, mate: 5, bite: 0.3, nest: 0.8, built: 2, gatherNest: 0.2, // built: × the hut's new tier
   tinker: 0.3,       // making something better than what he started with (an urge to play and improve)
   fire: 1,           // making or capturing fire (it feels good: warm, bright)
   teach: 0.15,       // showing another dodo a skill; doubled for family (like a parent's drive)

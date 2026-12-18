@@ -74,7 +74,17 @@ Then open http://localhost:8000.
 
 ## Weather
 
-The weather is always automatic: it changes to a random kind after a random spell (usually a minute or two, sometimes half a minute, at most six). Sunny comes up twice as often as each other kind, so about a third of the time. The current weather shows next to the clock. Each kind favours different genes and behaviour:
+Each biome has its own weather, always automatic: it changes to a random kind after a random spell (usually a minute or two, sometimes half a minute, at most six), with odds that suit the biome. Dodos feel the weather where they stand, and the sky and the label next to the clock show the weather where you're looking.
+
+| Biome | Most likely weather |
+| --- | --- |
+| Grassland | mixed, mostly sunny |
+| Forest | frequent rain |
+| Desert | sun and heatwaves; rare rain |
+| Tundra | cold snaps and blizzards (storms); never a heatwave |
+| Wetland | rain and storms |
+
+Each kind favours different genes and behaviour:
 
 | Weather | Effect | Under a palm |
 | --- | --- | --- |
@@ -90,7 +100,7 @@ Dodos get the weather and whether they're under a palm as network inputs, and ha
 
 Food and materials are scarce on purpose, so dodos compete like real animals.
 
-- **Scarce food:** 10 of 30 bushes fruit, each holding at most 2 berries and regrowing one every 28–50 s. Only 8 stones exist, and sticks and leaves trickle in slowly (8 and 6 on the ground at most), so only some dodos can have a tool or build a hut.
+- **Food:** about 60% of bushes fruit, each holding up to 3 berries (22 food each) and regrowing one every 22–40 s, plus coconuts from palms. Only 8 stones exist, and sticks and leaves trickle in slowly (8 and 6 on the ground at most), so only some dodos can have a tool or build a hut.
 - **One dodo per bush:** a dodo can't join another that is already eating at a bush.
 - **Fights:** a dodo can challenge a grown rival it can see that is eating at a bush or carrying a stick, leaf or stone.
   - Strength is mostly size, then energy (less if still hurt), plus luck. That gives size a real advantage.
@@ -110,8 +120,8 @@ There are no recipes. Every item is five numbers: **hard, sharp, long, heavy, bi
   - anything else does nothing
 - **What a tool is good for comes from its numbers:** crack (hard, heavy), chop (sharp, heavy, long), cut (sharp), fight (sharp or heavy, with reach). Names like "fine axe" are labels from the numbers. Tools wear out and break.
 - **Getting more materials:** harvest branches from palms (much better with a chopping tool) and strip fibre from bushes (needs something sharp).
-- **Shelters have unlimited tiers.** A tier-1 hut is 3 sticks and 2 leaves. Each tier above needs more sticks, leaves and fibre, then a dodo working it with a tool whose chopping power meets a rising bar (0.20, 0.36, 0.49, 0.59, …). Dodos nearby help (each adds to the odds). Better huts protect more, restore more sleep and last longer.
-- **Fire:** striking two very hard things (stone on stone) in dry weather can throw sparks that light tinder (a leaf, fibre or stick) close by. Lightning and heatwaves start fires too. Fires warm and dry everyone within 3.5 m, burn through their fuel (faster in rain) and can be fed sticks, leaves or fibre.
+- **Shelters have unlimited tiers.** A tier-1 hut is 2 sticks and 1 leaf. When a dodo starts one, its whole colony learns where it is, so they build in one place. Each tier above needs more sticks, leaves and fibre, then a dodo working it with a tool whose chopping power meets a rising bar (0.20, 0.36, 0.49, 0.59, …). Dodos nearby help (each adds to the odds). Better huts protect more, restore more sleep and last longer.
+- **Fire supplies heat:** striking two very hard things (stone on stone) in dry weather can throw sparks that light tinder (a leaf, fibre or stick) close by. Lightning and heatwaves start fires too. Fires strongly warm and dry everyone within 4.5 m (enough to beat a cold snap), burn through their fuel (faster in rain) and can be fed sticks, leaves or fibre.
 
 ## Day and night
 
@@ -123,6 +133,7 @@ There are no recipes. Every item is five numbers: **hard, sharp, long, heavy, bi
 
 - **Warmth** drains in cold, wind and rain (faster when wet, slower for big bodies), and a little on any night. It recovers whenever the weather itself isn't cold or wet (nights included), and a dry hut warms in any weather. Below a quarter warmth for a minute, a dodo freezes to death. Being cold also burns food and saps energy (this is the only food cost of cold, so it isn't counted twice).
 - **Wetness** comes from rain and storms unless under cover, and dries in shelter, sun or by a fire.
+- **Water is cold:** next to a pond, the air off the water chills a dodo, except in the heat (a heatwave or a hot biome), where the pond takes most of the edge off the heat instead.
 - **Ways to keep warm, all learned:** shelter, **huddling** close to other dodos (each one nearby slows heat loss), and sitting by a **fire**.
 - **Family:** dodos know their parents, children and siblings (a network input for fights, mating, huddling and teaching).
 - **Self, then family, then colony:** each dodo feels how others are doing, weighted by closeness: family at half its own weight, the rest of the colony at a tenth. A family member eating or getting warm feels good, their hunger or cold feels bad, and an untimely death brings grief (strong for family, slight for others). Family can share a bush; strangers can't.

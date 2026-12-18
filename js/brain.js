@@ -26,7 +26,7 @@ import { sim } from './state.js';
 import { R, cells, freeNear, MAX_BERRIES, BIOMES, biomeAt } from './world.js';
 import { explored, avoided } from './memory.js';
 import { TYPES, N_FEATURES, WEATHER_INPUTS, exploreRate } from './learner.js';
-import { weather, sheltered, shelterLevel, effects } from './weather.js';
+import { weatherAt, sheltered, shelterLevel, effects } from './weather.js';
 import { items, shelters, fires, needs, progress, stockFull, toolNeed, PROPS, POWER, powers, MATERIALS } from './crafts.js';
 import { canMate, grown, kin } from './colony.js';
 import { daylight, sunHeight } from './daynight.js';
@@ -89,7 +89,7 @@ const shelterWhy = { sunny: 'Resting in the shade.', rain: 'Too wet out here. Un
 // Wait out the weather under a palm or in a hut: where he stands if he's
 // already sheltered, otherwise at the nearest palm or finished hut he knows.
 function shelterPlan(d) {
-  const why = shelterWhy[weather.kind];
+  const why = shelterWhy[weatherAt(d.x, d.z)];
   if (sheltered(d)) return { type: 'shelter', x: null, dur: 8, why };
   let best = null, bd = 25;
   for (const k of d.mem.known.values()) if (k.t.kind === 'palm' && !avoided(d, k.t)) {
@@ -262,7 +262,8 @@ function features(d, o) {
   f[i++] = o.type === 'sleep' && o.ref ? 1 : 0;
   f[i++] = d.mem.trust;
   f[i++] = explored(d);
-  for (const w of WEATHER_INPUTS) f[i++] = weather.kind === w ? 1 : 0;
+  const wk = weatherAt(d.x, d.z); // the weather where he stands
+  for (const w of WEATHER_INPUTS) f[i++] = wk === w ? 1 : 0;
   f[i++] = shelterLevel(d) / 5;
   const held = d.carry && d.carry.props, tgt = (o.type === 'gather' || o.type === 'combine') && o.ref.props;
   for (const k of PROPS) f[i++] = held ? held[k] : 0;  // what's in his beak

@@ -3,7 +3,7 @@ import { THREE, rand, dist } from './util.js';
 import { scene, mesh } from './scene.js';
 
 export const R = 60; // island radius
-export const MAX_BERRIES = 2; // per bush: food is scarce, so dodos compete for it
+export const MAX_BERRIES = 3; // per bush: still worth competing for, but enough to live on
 
 // ---- Biomes ----
 // Grassland in the middle, four biomes around it. Each has its own climate,
@@ -16,15 +16,15 @@ export const MAX_BERRIES = 2; // per bush: food is scarce, so dodos compete for 
 //   shade        trees soften sun and wind, but it's harder to see far
 export const BIOMES = {
   grass:   { label: 'Grassland', ground: 0x5fae45, heat: 0,   cold: 0,   damp: 0,   thirst: 1,   regrow: 1,   shade: 0,
-    trees: 8, tree: 'palm', bushes: 22, fruitful: 0.5, rocks: 8, ponds: 2, flowers: 60 },
+    trees: 8, tree: 'palm', bushes: 22, fruitful: 0.6, rocks: 8, ponds: 2, flowers: 60 },
   forest:  { label: 'Forest',    ground: 0x3c7f37, heat: 0,   cold: 0,   damp: 0.1, thirst: 0.9, regrow: 1.1, shade: 1,
-    trees: 24, tree: 'pine', bushes: 20, fruitful: 0.5, rocks: 6, ponds: 1, flowers: 20 },
+    trees: 24, tree: 'pine', bushes: 20, fruitful: 0.6, rocks: 6, ponds: 1, flowers: 20 },
   desert:  { label: 'Desert',    ground: 0xd9c07c, heat: 0.6, cold: 0,   damp: 0,   thirst: 1.8, regrow: 0.7, shade: 0,
-    trees: 3, tree: 'palm', bushes: 12, fruitful: 0.55, bush: 'cactus', rocks: 18, ponds: 1, flowers: 0 },
+    trees: 3, tree: 'palm', bushes: 12, fruitful: 0.65, bush: 'cactus', rocks: 18, ponds: 1, flowers: 0 },
   tundra:  { label: 'Tundra',    ground: 0xe6edf0, heat: 0,   cold: 0.4, damp: 0,   thirst: 0.8, regrow: 0.6, shade: 0,
-    trees: 10, tree: 'snowpine', bushes: 12, fruitful: 0.5, rocks: 12, ponds: 2, flowers: 0 },
+    trees: 10, tree: 'snowpine', bushes: 12, fruitful: 0.6, rocks: 12, ponds: 2, flowers: 0 },
   wetland: { label: 'Wetland',   ground: 0x6c9a55, heat: 0,   cold: 0,   damp: 0.5, thirst: 0.6, regrow: 1.2, shade: 0,
-    trees: 6, tree: 'palm', bushes: 24, fruitful: 0.5, rocks: 4, ponds: 7, flowers: 40 },
+    trees: 6, tree: 'palm', bushes: 24, fruitful: 0.6, rocks: 4, ponds: 7, flowers: 40 },
 };
 export const BIOME_KEYS = Object.keys(BIOMES);
 const RING = ['forest', 'desert', 'tundra', 'wetland'];
@@ -142,7 +142,7 @@ function bush(x, z, fruitful, look) {
     b.add(berry); berryMeshes.push(berry);
   }
   b.position.set(x, 0, z); scene.add(b);
-  addThing('bush', x, z, 1, { fruitful, berries: fruitful ? 1 + ((Math.random() * 2) | 0) : 0, rate: rand(28, 50), timer: 0, berryMeshes }, look);
+  addThing('bush', x, z, 1, { fruitful, berries: fruitful ? 1 + ((Math.random() * 3) | 0) : 0, rate: rand(22, 40), timer: 0, berryMeshes }, look);
 }
 
 const pondColor = { tundra: 0xb8dcea, desert: 0x5fc8d8 };
@@ -221,10 +221,10 @@ export function freeNear(x, z) {
   return { x: 0, z: 0 };
 }
 
-// ---- World simulation: berries regrow (by biome; `regrow` is the weather's effect) ----
-export function updateWorld(dt, regrow = 1) {
+// ---- World simulation: berries regrow (by biome; `regrow(biome)` is that biome's weather's effect) ----
+export function updateWorld(dt, regrow = () => 1) {
   for (const t of things) if (t.fruitful && t.berries < MAX_BERRIES) {
-    t.timer += dt * regrow * BIOMES[t.biome].regrow;
+    t.timer += dt * regrow(t.biome) * BIOMES[t.biome].regrow;
     if (t.timer > t.rate) { t.berries++; t.timer = 0; }
   }
   for (const t of things) if (t.berryMeshes) t.berryMeshes.forEach((m, i) => m.visible = i < t.berries);

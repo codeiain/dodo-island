@@ -7,11 +7,11 @@ import { learn, perceive, avoid } from './memory.js';
 import { choose, busyAtBush } from './brain.js';
 import { record, reward, lifeEnded, study, tagSkill, wellbeing, REWARD, CARE } from './learner.js';
 import { eatFruit } from './fruit.js';
-import { effects, weather, shelterLevel } from './weather.js';
+import { effects, weatherAt, shelterLevel } from './weather.js';
 import { daylight, days, DAY } from './daynight.js';
-import { addItem, takeItem, onGround, shelters, startShelter, deposit, work, combine, wear, scatter, shelterTier, POWER, MATERIALS, bestPower, fires, feedFire, nearFire } from './crafts.js';
+import { addItem, takeItem, onGround, shelters, startShelter, deposit, work, combine, wear, scatter, shelterTier, POWER, MATERIALS, bestPower, fires, feedFire, nearFire, nearWater } from './crafts.js';
 const PROPS0 = { hard: 0, sharp: 0, long: 0, heavy: 0, bind: 0 }; // an empty beak
-import { canMate, layEgg, removeDodo, age, grown, kin } from './colony.js';
+import { canMate, layEgg, removeDodo, age, grown, kin, colonyOf } from './colony.js';
 
 export function start(d, o) {
   d.act = o; o.t0 = sim.time; d.phase = 'go'; d.pt = 0; d.side = Math.random() < 0.5 ? 1 : -1;
@@ -137,6 +137,8 @@ function gather(d, a) {
   if (onGround(it)) {
     dropCarry(d);
     d.carry = takeItem(it);
+    // Nesting urge: picking up building material feels good while his colony has a hut going up.
+    if (MATERIALS.includes(it.kind) && !it.made && shelters.some(s => s.colony === d.colony && s.tier < 1)) reward(d, REWARD.gatherNest);
     if (!d.mem.picked) { d.mem.picked = true; learn(d, `Picked up a ${it.name} with my beak`); }
   } else d.thought = 'Someone else took it.';
   finish(d);
@@ -172,7 +174,14 @@ function build(d, a) {
   practise(d);
   if (Math.random() > 0.3 + 0.7 * skill(d)) { dropCarry(d); d.thought = 'Oops, dropped it.'; finish(d); return; }
   let s = a.ref && shelters.includes(a.ref) ? a.ref : null;
-  if (!s) { s = startShelter(a.x, a.z); d.mem.huts.add(s.id); learn(d, 'Started building a hut'); }
+  if (!s) {
+    s = startShelter(a.x, a.z);
+    s.colony = d.colony;
+    // The whole colony learns where the new hut is going up, so they bring material to the same place.
+    for (const o of sim.colony) if (o.colony === d.colony) o.mem.huts.add(s.id);
+    learn(d, 'Started building a hut');
+    note(`${d.name} started a hut for the ${colonyOf(d).name}`);
+  }
   const res = deposit(s, it.kind);
   d.carry = null;
   s.builders.add(d.id);
@@ -195,7 +204,7 @@ function tinker(d, a) {
   const t = a.ref;
   if (!d.carry || !onGround(t)) { finish(d); return; }
   practise(d);
-  const r = combine(d.carry, t, skill(d), weather.kind !== 'rain' && weather.kind !== 'storm');
+  const wk = weatherAt(d.x, d.z), r = combine(d.carry, t, skill(d), wk !== 'rain' && wk !== 'storm');
   if (r.fire) {
     sim.stats.fires++;
     reward(d, REWARD.fire); succeed(d, 'fire');
@@ -279,12 +288,12 @@ function workHut(d, a) {
 // ---- Keeping warm ----
 // Waiting out the weather: if it worked (warmer or drier than when he started,
 // in bad weather or at night), that's a weather skill he can teach.
-const rough = () => weather.kind === 'cold' || weather.kind === 'storm' || weather.kind === 'rain' || daylight() < 0.1;
+const rough = d => { const k = weatherAt(d.x, d.z); return k === 'cold' || k === 'storm' || k === 'rain' || daylight() < 0.1; };
 function weatherLesson(d, a) {
   if (a.w0 === undefined) return;
-  if (!rough()) return;
+  if (!rough(d)) return;
   if (d.warmth > a.w0 + 0.03) succeed(d, 'keepWarm');
-  else if (d.wet < a.wet0 - 0.03 || (weather.kind !== 'cold' && d.wet < 0.1 && a.type === 'shelter')) succeed(d, 'keepDry');
+  else if (d.wet < a.wet0 - 0.03 || (weatherAt(d.x, d.z) !== 'cold' && d.wet < 0.1 && a.type === 'shelter')) succeed(d, 'keepDry');
 }
 function huddle(d, a) {
   d.anim = 'huddle';
@@ -407,7 +416,7 @@ function forage(d, a) {
   }
   if (t.berries > 0 && d.food < 92) {
     d.anim = 'eat';
-    if (d.pt - a.next > 0.8) { t.berries--; d.food = Math.min(100, d.food + 18); d.water = Math.min(100, d.water + 4); a.next = d.pt; a.ate++; reward(d, REWARD.bite); }
+    if (d.pt - a.next > 0.8) { t.berries--; d.food = Math.min(100, d.food + 22); d.water = Math.min(100, d.water + 4); a.next = d.pt; a.ate++; reward(d, REWARD.bite); }
   } else if (d.pt - a.next > 0.4) {
     k.left = t.berries; k.last = sim.time;
     if (a.ate) d.thought = `Ate ${a.ate} berr${a.ate > 1 ? 'ies' : 'y'}. Yum.`;
@@ -518,7 +527,7 @@ function die(d, cause) {
 // under cover; he dries off in shelter, in the sun and by a fire.
 const clamp01 = v => Math.max(0, Math.min(1, v));
 function updateWarmth(d, dt, a) {
-  const k = weather.kind, lvl = shelterLevel(d), fire = nearFire(d.x, d.z), still = !a || d.phase === 'do';
+  const k = weatherAt(d.x, d.z), lvl = shelterLevel(d), fire = nearFire(d.x, d.z), still = !a || d.phase === 'do';
   const close = sim.colony.filter(o => o !== d && (!o.act || o.phase === 'do') && Math.abs(o.x - d.x) < 1.6 && Math.abs(o.z - d.z) < 1.6).length;
   const bio = BIOMES[biomeAt(d.x, d.z)];
   // Rain soaks him, and so does a damp biome (the wetland), unless he's under cover.
@@ -528,12 +537,15 @@ function updateWarmth(d, dt, a) {
   d.wet = clamp01(d.wet + dt * (soak - dry - (fire ? 0.05 : 0)));
   // Nights are chilly even in fine weather.
   // Cold biomes (the tundra) are always chilly; trees break the wind.
-  const chill = ((k === 'cold' ? 0.007 : k === 'storm' ? 0.004 : k === 'rain' ? 0.002 : 0) + 0.002 * (1 - daylight()) + bio.cold * 0.006) * (bio.shade ? 0.8 : 1);
+  // Water is cold: the air off a pond chills him, unless it's hot (then it just cools him, see weather.js).
+  const hot = k === 'heat' || bio.heat > 0, pond = nearWater(d.x, d.z);
+  const chill = ((k === 'cold' ? 0.007 : k === 'storm' ? 0.004 : k === 'rain' ? 0.002 : 0) + 0.002 * (1 - daylight()) + bio.cold * 0.006 + (pond && !hot ? 0.002 : 0)) * (bio.shade ? 0.8 : 1);
   const loss = chill * (1 + 1.5 * d.wet) / d.genes.size * (lvl ? Math.max(0.2, 1 - 0.25 * lvl) : 1) / (1 + 0.7 * (still ? close : 0));
   // He warms up whenever the weather itself isn't cold or wet (nights included,
   // so a soaked dodo can recover once the sky clears), and a dry hut warms him in any weather.
   const harsh = k === 'cold' || k === 'storm' || k === 'rain' || bio.cold > 0;
-  const gain = (harsh ? 0 : 0.01) + (lvl ? 0.004 * lvl : 0) + (fire ? 0.06 : 0) + (still ? close * 0.004 : 0);
+  // Fire supplies heat: a strong warmth within 4.5 m, enough to beat a cold snap.
+  const gain = (harsh ? 0 : 0.01) + (lvl ? 0.004 * lvl : 0) + (fire ? 0.09 : 0) + (still ? close * 0.004 : 0);
   d.warmth = clamp01(d.warmth + dt * (gain - loss));
   d.chilled = d.warmth < 0.25 ? d.chilled + dt : Math.max(0, d.chilled - dt);
   if (d.warmth < 0.6) reward(d, -REWARD.coldPain * (0.6 - d.warmth) / 0.6 * dt);
@@ -576,7 +588,7 @@ export function updateDodo(d, dt) {
   }
   // Water: runs out faster in heat, in dry biomes and when running; rain gives a sip if he's out in it.
   d.water = Math.max(0, d.water - dt * 0.3 * w.thirst * (running ? 1.5 : 1) * (sleeping ? 0.5 : 1));
-  if ((weather.kind === 'rain' || weather.kind === 'storm') && shelterLevel(d) === 0) d.water = Math.min(100, d.water + dt * 0.25);
+  if (['rain', 'storm'].includes(weatherAt(d.x, d.z)) && shelterLevel(d) === 0) d.water = Math.min(100, d.water + dt * 0.25);
   reward(d, REWARD.alive * dt);
   if (d.food < 30) reward(d, -REWARD.hungerPain * (1 - d.food / 30) * dt);
   if (d.water < 30) reward(d, -REWARD.thirstPain * (1 - d.water / 30) * dt);

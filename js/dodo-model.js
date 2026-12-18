@@ -1,6 +1,7 @@
 // A dodo's 3D body (coloured by its genes) and its per-frame animation pose.
 import { THREE } from './util.js';
 import { scene, mesh } from './scene.js';
+import { itemMesh } from './crafts.js';
 
 const beakC = 0xd9c35a, legC = 0xe7b23a;
 const hsl = (h, s, l) => new THREE.Color().setHSL(h, s, l).getHex();
@@ -73,10 +74,17 @@ export function buildModel(genes) {
     }
     group.add(leg); legs.push(leg);
   }
+  // What he can hold in his beak (one shown at a time)
+  const carry = {};
+  for (const k of ['stick', 'leaf', 'stone']) {
+    const m = itemMesh(k); m.position.set(0, -0.12, 0.85); m.visible = false;
+    if (k === 'stick') m.rotation.set(0, Math.PI / 2, Math.PI / 2);
+    head.add(m); carry[k] = m;
+  }
   const zzz = new THREE.Sprite(zzzMat); zzz.scale.set(0.9, 0.9, 1); zzz.visible = false;
   const heart = new THREE.Sprite(heartMat); heart.scale.set(0.7, 0.7, 1); heart.visible = false;
   scene.add(group, zzz, heart);
-  return { group, body, head, wings, legs, eyes, zzz, heart };
+  return { group, body, head, wings, legs, eyes, zzz, heart, carry };
 }
 
 export function removeModel(m) { scene.remove(m.group, m.zzz, m.heart); }
@@ -86,7 +94,8 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 // Pose a dodo's model from its state. dt is real seconds; speed is the sim speed.
 // `grown` is 0..1 (chicks start small).
 export function pose(d, dt, speed, grown) {
-  const { group, body, head, wings, legs, eyes, zzz, heart } = d.model;
+  const { group, body, head, wings, legs, eyes, zzz, heart, carry } = d.model;
+  for (const k in carry) carry[k].visible = d.carry === k;
   d.animT += dt;
   let walkPhase = 0, bob = 0, headPitch = 0, wingFlap = 0, crouch = 0;
   const an = d.anim, t = d.animT;

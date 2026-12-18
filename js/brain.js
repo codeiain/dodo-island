@@ -9,6 +9,7 @@
 //
 // Option shape: { type, x, z, stop, run, ref, why, ... }
 //   type  'fruit' | 'heard' | 'bush' | 'explore' | 'wander' | 'sleep' | 'idle' | 'mate' | 'shelter'
+//         | 'gather' (pick up an item) | 'crack' (a coconut) | 'build' (add to a hut)
 //   x, z  target to walk to (x = null to act where he stands)
 //   stop  how close counts as arrived
 //   run   run instead of walk
@@ -19,8 +20,9 @@ import { rand, spot, dist, avg } from './util.js';
 import { sim } from './state.js';
 import { R, cells, freeNear } from './world.js';
 import { explored, avoided } from './memory.js';
-import { TYPES, N_FEATURES, WEATHER_INPUTS, exploreRate } from './learner.js';
-import { weather, sheltered } from './weather.js';
+import { TYPES, N_FEATURES, WEATHER_INPUTS, ITEM_KINDS, exploreRate } from './learner.js';
+import { weather, sheltered, effects } from './weather.js';
+import { items, shelters, needs, progress } from './crafts.js';
 import { canMate } from './colony.js';
 
 // Expected berries on a remembered bush right now.
@@ -77,18 +79,56 @@ function napPlan(d) {
 
 const shelterWhy = { sunny: 'Resting in the shade.', rain: 'Too wet out here. Under the palm!', storm: 'Storm! Take cover!',
   heat: 'So hot. Shade, please.', cold: 'Brr. Huddle under the palm.' };
-// Wait out the weather under a palm: where he stands if he's already under one,
-// otherwise beside the nearest palm he knows.
+// Wait out the weather under a palm or in a hut: where he stands if he's
+// already sheltered, otherwise at the nearest palm or finished hut he knows.
 function shelterPlan(d) {
   const why = shelterWhy[weather.kind];
   if (sheltered(d)) return { type: 'shelter', x: null, dur: 8, why };
-  let p = null;
-  for (const k of d.mem.known.values()) if (k.t.kind === 'palm' && !avoided(d, k.t)
-    && dist(k.t.x, k.t.z, d.x, d.z) < 25 && (!p || dist(k.t.x, k.t.z, d.x, d.z) < dist(p.x, p.z, d.x, d.z))) p = k.t;
-  if (!p) return null;
+  let best = null, bd = 25;
+  for (const k of d.mem.known.values()) if (k.t.kind === 'palm' && !avoided(d, k.t)) {
+    const dd = dist(k.t.x, k.t.z, d.x, d.z);
+    if (dd < bd) { bd = dd; best = { ref: k.t, palm: true }; }
+  }
+  for (const s of knownHuts(d)) if (s.done && !avoided(d, s)) {
+    const dd = dist(s.x, s.z, d.x, d.z);
+    if (dd < bd) { bd = dd; best = { ref: s, palm: false }; }
+  }
+  if (!best) return null;
+  const p = best.ref;
+  if (!best.palm) return { type: 'shelter', ref: p, x: p.x, z: p.z, stop: 0.6, dur: 8, why };
   const a = Math.atan2(d.z - p.z, d.x - p.x), at = freeNear(p.x + Math.cos(a) * 1.7, p.z + Math.sin(a) * 1.7);
   return { type: 'shelter', ref: p, x: at.x, z: at.z, stop: 0.4, dur: 8, why };
 }
+
+// Huts he has seen that are still standing.
+const knownHuts = d => shelters.filter(s => d.mem.huts.has(s.id));
+
+// Nearest item of a kind that he can see right now.
+function nearestItem(d, kind) {
+  const range = d.genes.sight * effects(d).sight;
+  let best = null, bd = range;
+  for (const it of items) if (it.kind === kind && !avoided(d, it)) {
+    const dd = dist(it.x, it.z, d.x, d.z);
+    if (dd < bd) { bd = dd; best = it; }
+  }
+  return best;
+}
+
+// Where to put the stick or leaf he's carrying: the nearest known hut that
+// needs it, or a new hut right here (not too close to another).
+function buildSite(d) {
+  let best = null, bd = 25;
+  for (const s of knownHuts(d)) if (needs(s, d.carry) && !avoided(d, s)) {
+    const dd = dist(s.x, s.z, d.x, d.z);
+    if (dd < bd) { bd = dd; best = s; }
+  }
+  if (best) return { ref: best, x: best.x, z: best.z, why: best.done ? 'This hut needs patching up.' : `Bring my ${d.carry} to the hut.` };
+  if (shelters.some(s => dist(s.x, s.z, d.x, d.z) < 10)) return null; // one site at a time around here
+  const at = freeNear(d.x + Math.sin(d.dir) * 1.5, d.z + Math.cos(d.dir) * 1.5);
+  return { ref: null, x: at.x, z: at.z, why: `What if I put this ${d.carry} here… and started something?` };
+}
+
+const gatherWhy = { stick: 'A good stick. I\'ll take it.', leaf: 'That leaf looks useful.', stone: 'A nice heavy stone.' };
 
 // Every option available right now.
 export function options(d) {
@@ -122,6 +162,18 @@ export function options(d) {
     const p = partner(d);
     if (p) opts.push({ type: 'mate', ref: p, x: p.x, z: p.z, stop: 1.4, why: `${p.name} looks like a fine match.` });
   }
+  // Beak work: pick things up, crack coconuts, build huts.
+  for (const kind of ITEM_KINDS) if (d.carry !== kind) {
+    const it = nearestItem(d, kind);
+    if (it) opts.push({ type: 'gather', item: kind, ref: it, x: it.x, z: it.z, stop: 0.7, why: gatherWhy[kind] });
+  }
+  const co = nearestItem(d, 'coconut');
+  if (co) opts.push({ type: 'crack', ref: co, x: co.x, z: co.z, stop: 0.8,
+    why: d.carry === 'stone' ? 'Crack that coconut with my stone.' : 'A coconut! Can I get into it?' });
+  if (d.carry === 'stick' || d.carry === 'leaf') {
+    const site = buildSite(d);
+    if (site) opts.push({ type: 'build', ...site, stop: 1.0 });
+  }
   opts.push({ type: 'idle', x: null, dur: rand(2, 4), why: 'Just looking around.' });
   return opts;
 }
@@ -142,6 +194,11 @@ function features(d, o) {
   f[i++] = explored(d);
   for (const w of WEATHER_INPUTS) f[i++] = weather.kind === w ? 1 : 0;
   f[i++] = sheltered(d) ? 1 : 0;
+  for (const k of ITEM_KINDS) f[i++] = d.carry === k ? 1 : 0;   // what's in his beak
+  for (const k of ITEM_KINDS) f[i++] = o.item === k ? 1 : 0;    // which item a 'gather' is for
+  f[i++] = d.genes.beak;
+  f[i++] = d.practice;
+  f[i++] = o.type === 'build' && o.ref ? progress(o.ref) : 0;
   return f;
 }
 
@@ -150,7 +207,10 @@ function label(o) {
   if (o.type === 'bush') return 'Forage at ' + o.ref.t.name;
   if (o.type === 'sleep') return o.ref ? 'Nap by ' + o.ref.name : 'Nap here';
   if (o.type === 'mate') return 'Court ' + o.ref.name;
-  if (o.type === 'shelter') return o.ref ? 'Shelter by ' + o.ref.name : 'Stay under this palm';
+  if (o.type === 'shelter') return !o.ref ? 'Stay sheltered' : o.ref.name ? 'Shelter by ' + o.ref.name : 'Shelter in a hut';
+  if (o.type === 'gather') return 'Pick up a ' + o.item;
+  if (o.type === 'crack') return 'Crack a coconut';
+  if (o.type === 'build') return o.ref ? (o.ref.done ? 'Repair a hut' : 'Add to a hut') : 'Start a hut';
   return names[o.type];
 }
 
@@ -166,7 +226,14 @@ export function choose(d, force) {
   const opts = options(d);
   for (const o of opts) { o.f = features(d, o); o.q = d.L.net.forward(o.f); }
   const top = opts.reduce((p, o) => o.q > p.q ? o : p);
-  const best = Math.random() < exploreRate(d) ? opts[(Math.random() * opts.length) | 0] : top;
+  // A random try picks a kind of action first, so kinds with many options
+  // (like picking up three different items) don't crowd out rare ones like courting.
+  let best = top;
+  if (Math.random() < exploreRate(d)) {
+    const kinds = [...new Set(opts.map(o => o.type))], k = kinds[(Math.random() * kinds.length) | 0];
+    const of = opts.filter(o => o.type === k);
+    best = of[(Math.random() * of.length) | 0];
+  }
   best.random = best !== top;
   d.L.lastOpts = opts.map(o => ({ label: label(o), q: o.q, picked: o === best })).sort((x, y) => y.q - x.q);
   return same(best, a) ? null : { pick: best, opts };

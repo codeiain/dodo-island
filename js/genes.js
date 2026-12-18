@@ -12,6 +12,8 @@ export const TRAITS = {
   sight:      { min: 3.5,  max: 9,   label: 'Sight',      help: 'sees further, but burns more food' },
   metabolism: { min: 0.7,  max: 1.3, label: 'Metabolism', help: 'recovers faster asleep, but gets hungry faster' },
   size:       { min: 0.85, max: 1.2, label: 'Size',       help: 'survives starving longer, but needs more food' },
+  // Founders start clumsy (0.2–0.45): skill has to evolve.
+  beak:       { min: 0.1,  max: 1,   label: 'Beak skill', help: 'cracks coconuts and builds better, but costs extra food', start: [0.2, 0.45] },
 };
 const KEYS = Object.keys(TRAITS);
 const clamp = (k, v) => Math.min(TRAITS[k].max, Math.max(TRAITS[k].min, v));
@@ -19,10 +21,11 @@ const clamp = (k, v) => Math.min(TRAITS[k].max, Math.max(TRAITS[k].min, v));
 export const MUTATION = { trait: 0.4, traitAmount: 0.08, brain: 0.1, brainAmount: 0.05 };
 
 export function randomGenes() {
-  const g = { hue: Math.random(), brain: new MLP(N_FEATURES, 24) };
+  const g = { hue: Math.random(), brain: new MLP(N_FEATURES, 32) };
   for (const k of KEYS) {
     const t = TRAITS[k], mid = (t.min + t.max) / 2;
-    g[k] = clamp(k, mid + (Math.random() - 0.5) * (t.max - t.min) * 0.5);
+    g[k] = t.start ? t.start[0] + Math.random() * (t.start[1] - t.start[0])
+      : clamp(k, mid + (Math.random() - 0.5) * (t.max - t.min) * 0.5);
   }
   return g;
 }

@@ -10,15 +10,18 @@
 // each decision the previous one becomes an experience: (what he picked,
 // reward since, options he had next). Replaying experiences teaches the network
 //   Q(picked) ≈ reward + GAMMA * best Q of the next options.
-export const TYPES = ['fruit', 'heard', 'bush', 'explore', 'wander', 'sleep', 'idle', 'mate', 'shelter'];
+export const TYPES = ['fruit', 'heard', 'bush', 'explore', 'wander', 'sleep', 'idle', 'mate', 'shelter', 'gather', 'crack', 'build'];
 export const WEATHER_INPUTS = ['rain', 'storm', 'heat', 'cold']; // sunny = all zero
-export const N_FEATURES = TYPES.length + 9 + WEATHER_INPUTS.length + 1;
+export const ITEM_KINDS = ['stick', 'leaf', 'stone'];
+// option type, 9 basics, weather, sheltered, what he carries, which item an option is about, beak gene, practice, hut progress
+export const N_FEATURES = TYPES.length + 9 + WEATHER_INPUTS.length + 1 + ITEM_KINDS.length * 2 + 3;
 // Chance of a random choice, so he keeps trying new things: high when young, settling to 8%.
 export const exploreRate = d => Math.max(0.08, 0.35 - d.L.decisions / 300);
 const GAMMA = 0.9, LR = 0.01, BATCH = 32, BUFFER = 3000;
 // Innate signals, not decisions: pain from hunger, the taste of food, and the
 // drive to breed. What to do about them is up to the network.
-export const REWARD = { death: -5, collapse: -1, mate: 2, bite: 0.3, hungerPain: 0.3 /* per second below 15 food */ };
+// The nesting drive is a small reward for adding to a hut, like a bird's urge to build.
+export const REWARD = { death: -5, collapse: -1, mate: 2, bite: 0.3, hungerPain: 0.3 /* per second below 15 food */, nest: 0.4, built: 1 };
 
 export function newLearner(net) {
   return { net, buffer: [], pending: null, decisions: 0, avgReward: 0, avgLoss: 0, bonus: 0, lastOpts: [] };

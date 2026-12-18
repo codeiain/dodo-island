@@ -2,11 +2,12 @@
 import { THREE, dist } from './util.js';
 import { scene, camera, renderer } from './scene.js';
 import { sea, updateWorld } from './world.js';
-import { sim } from './state.js';
+import { sim, note } from './state.js';
 import { pose } from './dodo-model.js';
 import { updateFruit } from './fruit.js';
 import { updateDodo, hearThud, think, asleep } from './behaviour.js';
 import { weather, KINDS, updateWeather, drawWeather } from './weather.js';
+import { updateCrafts } from './crafts.js';
 import { foundColony, updateEggs, newcomers, averageTraits, grown } from './colony.js';
 import { renderPanel } from './ui.js';
 import { updateCamera, cam } from './controls.js';
@@ -22,6 +23,7 @@ function update(dt) {
   sim.time += dt;
   updateWeather(dt);
   updateWorld(dt, KINDS[weather.kind].regrow);
+  for (const n of updateCrafts(dt, weather.kind === 'storm')) note(n);
   // When the weather changes, every dodo who's awake and free reconsiders.
   if (weather.kind !== lastKind) {
     lastKind = weather.kind;

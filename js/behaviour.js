@@ -8,6 +8,7 @@ import { choose } from './brain.js';
 import { record, reward, lifeEnded, REWARD } from './learner.js';
 import { eatFruit } from './fruit.js';
 import { effects } from './weather.js';
+import { addItem, takeItem, onGround, shelters, startShelter, addMaterial, inShelter } from './crafts.js';
 import { canMate, layEgg, removeDodo, age } from './colony.js';
 
 export function start(d, o) {
@@ -56,6 +57,72 @@ function stepToward(d, tx, tz, speed, dt) {
   if (!blocked(nx, nz)) { d.x = nx; d.z = nz; }
 }
 
+// ---- Beak work ----
+// Chance a beak task succeeds: mostly the beak-skill gene, plus practice in life.
+const skill = d => Math.min(1, d.genes.beak * 0.7 + d.practice * 0.5);
+const practise = d => { d.practice = Math.min(1, d.practice + 0.03); };
+
+// Put down whatever is in his beak (he needs it free to eat).
+export function dropCarry(d) {
+  if (!d.carry) return;
+  addItem(d.carry, d.x + Math.sin(d.dir + 1.5) * 0.6, d.z + Math.cos(d.dir + 1.5) * 0.6);
+  d.carry = null;
+}
+
+function gather(d, a) {
+  d.anim = 'peck';
+  if (d.pt < 0.6) return;
+  const it = a.ref;
+  if (onGround(it)) {
+    dropCarry(d);
+    takeItem(it); d.carry = it.kind;
+    if (!d.mem.picked) { d.mem.picked = true; learn(d, `Picked up a ${it.kind} with my beak`); }
+  } else d.thought = 'Someone else took it.';
+  finish(d);
+}
+
+function crack(d, a) {
+  d.anim = 'peck';
+  if (d.pt < 1.6) return;
+  const co = a.ref, stone = d.carry === 'stone';
+  if (!onGround(co)) { d.thought = 'Gone. Someone got there first.'; finish(d); return; }
+  practise(d);
+  // Without a stone, a coconut almost never opens.
+  if (Math.random() < skill(d) * (stone ? 1 : 0.08)) {
+    takeItem(co);
+    sim.stats.cracked++; if (stone) sim.stats.stoneCracks++;
+    d.food = Math.min(100, d.food + 35);
+    reward(d, REWARD.bite);
+    if (stone && !d.mem.cracked) { d.mem.cracked = true; learn(d, 'A stone cracks coconuts open!'); note(`${d.name} cracked a coconut with a stone`); }
+    else if (!stone) learn(d, 'Got a coconut open with just my beak!');
+    d.thought = 'Coconut! Delicious.';
+  } else d.thought = stone ? 'Missed. Try again.' : 'Can\'t get into it with just my beak…';
+  finish(d);
+}
+
+function build(d, a) {
+  d.anim = 'peck';
+  if (d.pt < 1.2) return;
+  const kind = d.carry;
+  if (kind !== 'stick' && kind !== 'leaf') { finish(d); return; }
+  practise(d);
+  if (Math.random() > 0.3 + 0.7 * skill(d)) { dropCarry(d); d.thought = 'Oops, dropped it.'; finish(d); return; }
+  let s = a.ref && shelters.includes(a.ref) ? a.ref : null;
+  if (!s) { s = startShelter(a.x, a.z); d.mem.huts.add(s.id); learn(d, `Started building a hut`); }
+  const res = addMaterial(s, kind);
+  d.carry = null;
+  s.builders.add(d.id);
+  reward(d, REWARD.nest);
+  if (res === 'built') {
+    sim.stats.huts++;
+    reward(d, REWARD.built);
+    learn(d, 'Finished a hut!');
+    note(`${d.name} finished a hut` + (s.builders.size > 1 ? ` (${s.builders.size} dodos helped)` : ''));
+    d.thought = 'Done! A roof over our heads.';
+  } else d.thought = res === 'repaired' ? 'Patched up the hut.' : `Added a ${kind} to the hut.`;
+  finish(d);
+}
+
 function arrive(d, a) {
   if (a.type === 'heard') {
     const f = sim.fruit.find(f => dist(f.position.x, f.position.z, d.x, d.z) < 2.5);
@@ -63,8 +130,8 @@ function arrive(d, a) {
     else { resolveHeard(d, false); finish(d); }
   }
   if (a.type === 'sleep') {
-    const p = things.find(t => t.kind === 'palm' && dist(t.x, t.z, d.x, d.z) < 2.7);
-    d.sleepPalm = !!p;
+    const p = inShelter(d.x, d.z) || things.find(t => t.kind === 'palm' && dist(t.x, t.z, d.x, d.z) < 2.7);
+    d.sleepPalm = !!p; // palm shade or a hut
     // Faster metabolism recovers faster.
     d.sleepRate = (p ? 4 : 2) * d.genes.metabolism * rand(0.9, 1.1);
     d.sleepE0 = d.energy; d.sleepT0 = sim.time;
@@ -85,6 +152,7 @@ function arrive(d, a) {
 // Bush foraging: check for berries, update what he believes about the bush, eat.
 function forage(d, a) {
   const k = a.ref, t = k.t;
+  dropCarry(d);
   if (!a.checked) {
     d.anim = 'peck';
     if (d.pt < 1.2) return;
@@ -154,7 +222,7 @@ function court(d, a) {
 function doing(d, a, dt) {
   d.pt += dt;
   if (a.type === 'fruit') {
-    d.anim = 'eat';
+    d.anim = 'eat'; dropCarry(d);
     const f = a.ref;
     if (d.pt > 1.2 && f.parent) {
       eatFruit(f);
@@ -170,11 +238,15 @@ function doing(d, a, dt) {
   else if (a.type === 'court') { d.anim = 'court'; if (d.pt > 4) finish(d); }
   else if (a.type === 'idle') { d.anim = 'idle'; if (d.pt > a.dur) finish(d); }
   else if (a.type === 'shelter') { d.anim = 'idle'; if (d.pt > a.dur) finish(d); }
+  else if (a.type === 'gather') gather(d, a);
+  else if (a.type === 'crack') crack(d, a);
+  else if (a.type === 'build') build(d, a);
   else if (a.type === 'pet') { d.anim = 'hop'; if (d.pt > 1.6) finish(d); }
   else { d.anim = a.type === 'call' ? 'hop' : 'peck'; if (d.pt > 1.6) finish(d); }
 }
 
 function die(d, cause) {
+  dropCarry(d);
   lifeEnded(d, cause === 'starved' ? REWARD.death : 0);
   if (cause === 'starved') sim.stats.starved++; else sim.stats.old++;
   note(`${d.name} (gen ${d.gen}) ${cause === 'starved' ? 'starved' : 'died of old age'} at ${Math.round(age(d))}s`
@@ -190,7 +262,9 @@ export function updateDodo(d, dt) {
   const sleeping = asleep(d);
   // Food: faster metabolism, bigger body and longer sight all burn more.
   // Weather multiplies both (see weather.js).
-  d.food = Math.max(0, d.food - dt * w.food * ((sleeping ? 0.22 : running ? 0.75 : 0.5) * g.metabolism * g.size + Math.max(0, g.sight - 5.5) * 0.03));
+  // A skilled beak costs food too (the brain power and muscle behind it).
+  d.food = Math.max(0, d.food - dt * w.food * ((sleeping ? 0.22 : running ? 0.75 : 0.5) * g.metabolism * g.size
+    + Math.max(0, g.sight - 5.5) * 0.03 + Math.max(0, g.beak - 0.2) * 0.12));
   // Energy: moving costs more the faster he's built.
   if (!sleeping) d.energy = Math.max(0, d.energy - dt * (running ? 1.3 : moving ? 0.65 : 0.25)
     * (moving ? g.speed ** 2 * w.move : w.still) * (d.food === 0 ? 2 : 1));
@@ -211,6 +285,7 @@ export function updateDodo(d, dt) {
   if (d.phase === 'do') { doing(d, b, dt); return; }
   if (b.x == null) { d.phase = 'do'; arrive(d, b); return; }
   if (b.type === 'fruit' && !b.ref.parent) { finish(d); return; }
+  if ((b.type === 'gather' || b.type === 'crack') && !onGround(b.ref)) { finish(d); return; }
   if (b.type === 'mate') { // partner moves, so follow; give up if they're no longer available
     if (!sim.colony.includes(b.ref) || !canMate(b.ref)) { d.thought = `${b.ref.name} has other things on their mind.`; finish(d); return; }
     b.x = b.ref.x; b.z = b.ref.z;

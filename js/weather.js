@@ -5,10 +5,11 @@
 //   storm      he sees much less, moving is exhausting, napping in the open barely works
 //   heatwave   moving and even standing in the sun drain energy; berries regrow slowly
 //   cold snap  keeping warm burns food (big dodos cope better); berries stop growing
-// Shelter under a palm (within 2.7 m) softens storm, rain and heat, and a little cold.
+// Shelter under a palm (within 2.7 m) or in a hut softens storm, rain and heat, and a little cold.
 import { THREE, dist } from './util.js';
 import { scene } from './scene.js';
 import { things } from './world.js';
+import { inShelter } from './crafts.js';
 import { sim, note } from './state.js';
 
 export const KINDS = {
@@ -40,7 +41,8 @@ export function updateWeather(dt) {
   if (weather.kind === 'storm') for (const t of things) if (t.fruitful && t.berries > 0 && Math.random() < dt * 0.01) t.berries--;
 }
 
-export const sheltered = d => things.some(t => t.kind === 'palm' && dist(t.x, t.z, d.x, d.z) < 2.7);
+// Under a palm or inside a finished hut.
+export const sheltered = d => inShelter(d.x, d.z) || things.some(t => t.kind === 'palm' && dist(t.x, t.z, d.x, d.z) < 2.7);
 
 // Multipliers for one dodo right now.
 //   food   hunger rate     move   energy cost of moving

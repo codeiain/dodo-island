@@ -7,6 +7,7 @@ import { randomGenes, breed, TRAITS } from './genes.js';
 import { buildModel, removeModel } from './dodo-model.js';
 import { newMemory, learn } from './memory.js';
 import { newLearner } from './learner.js';
+import { resetCrafts } from './crafts.js';
 
 const NAMES = ['Pip', 'Moss', 'Fig', 'Bramble', 'Clover', 'Pebble', 'Tansy', 'Wren', 'Juniper', 'Sorrel', 'Basil', 'Nutmeg',
   'Thistle', 'Hazel', 'Rowan', 'Poppy', 'Quill', 'Sage', 'Tumble', 'Dill', 'Acorn', 'Briar', 'Cobble', 'Fennel'];
@@ -29,6 +30,8 @@ export function createDodo(genes, x, z, gen = 1, parents = null) {
     heard: null,      // last thud position he heard
     sleepRate: 0, sleepE0: 0, sleepT0: 0, sleepPalm: false,
     lastDecide: 0, starving: 0, mateReadyAt: 0,
+    carry: null,      // item in his beak: 'stick' | 'leaf' | 'stone' | null
+    practice: 0,      // 0..1, how practised his beak is (learned in life, not inherited)
     mem: newMemory(),
     L: newLearner(genes.brain),
     model: buildModel(genes),
@@ -91,7 +94,8 @@ export function foundColony() {
   for (const d of sim.colony.slice()) removeModel(d.model);
   for (const e of sim.eggs) scene.remove(e.mesh);
   Object.assign(sim, { colony: [], eggs: [], selected: null, history: [], lastBrain: null,
-    stats: { born: 0, starved: 0, old: 0, maxGen: 1, newcomers: 0 } });
+    stats: { born: 0, starved: 0, old: 0, maxGen: 1, newcomers: 0, cracked: 0, stoneCracks: 0, huts: 0 } });
+  resetCrafts();
   for (let i = 0; i < START_DODOS; i++) {
     const p = freeNear(...spot(1, 5));
     createDodo(randomGenes(), p.x, p.z);

@@ -11,6 +11,10 @@
 //   type  'fruit' | 'heard' | 'bush' | 'explore' | 'wander' | 'sleep' | 'idle' | 'mate' | 'shelter'
 //         | 'gather' (pick up an item) | 'crack' (a coconut) | 'build' (add to a hut)
 //         | 'fight' (challenge a rival who is eating at a bush or carrying something)
+//         | 'combine' (what's in his beak with an item on the ground) | 'harvest' (branches from a palm)
+//         | 'strip' (fibre from a bush) | 'work' (raise a stocked hut a tier, with a tool)
+//         | 'huddle' (rest close to another dodo, or by a fire, to keep warm) | 'stoke' (feed a fire)
+//         | 'teach' (show a nearby dodo a skill it lacks)
 //   x, z  target to walk to (x = null to act where he stands)
 //   stop  how close counts as arrived
 //   run   run instead of walk
@@ -21,10 +25,11 @@ import { rand, spot, dist, avg } from './util.js';
 import { sim } from './state.js';
 import { R, cells, freeNear, MAX_BERRIES } from './world.js';
 import { explored, avoided } from './memory.js';
-import { TYPES, N_FEATURES, WEATHER_INPUTS, ITEM_KINDS, exploreRate } from './learner.js';
-import { weather, sheltered, effects } from './weather.js';
-import { items, shelters, needs, progress } from './crafts.js';
-import { canMate, grown } from './colony.js';
+import { TYPES, N_FEATURES, WEATHER_INPUTS, exploreRate } from './learner.js';
+import { weather, sheltered, shelterLevel, effects } from './weather.js';
+import { items, shelters, fires, needs, progress, stockFull, toolNeed, PROPS, POWER, powers, MATERIALS } from './crafts.js';
+import { canMate, grown, kin } from './colony.js';
+import { teachable, SKILLS } from './behaviour.js';
 
 // Expected berries on a remembered bush right now.
 export function bushGuess(k) {
@@ -90,7 +95,7 @@ function shelterPlan(d) {
     const dd = dist(k.t.x, k.t.z, d.x, d.z);
     if (dd < bd) { bd = dd; best = { ref: k.t, palm: true }; }
   }
-  for (const s of knownHuts(d)) if (s.done && !avoided(d, s)) {
+  for (const s of knownHuts(d)) if (s.tier >= 1 && !avoided(d, s)) {
     const dd = dist(s.x, s.z, d.x, d.z);
     if (dd < bd) { bd = dd; best = { ref: s, palm: false }; }
   }
@@ -104,32 +109,44 @@ function shelterPlan(d) {
 // Huts he has seen that are still standing.
 const knownHuts = d => shelters.filter(s => d.mem.huts.has(s.id));
 
-// Nearest item of a kind that he can see right now.
-function nearestItem(d, kind) {
-  const range = d.genes.sight * effects(d).sight;
+// Nearest item of a kind that he can see right now (made things count as 'tool').
+const kindOf = it => it.made && it.kind !== 'fiber' && it.kind !== 'stone' ? 'tool' : it.kind;
+function nearestItem(d, kind, skip, max = 10) {
+  const range = Math.min(max, d.genes.sight * effects(d).sight);
   let best = null, bd = range;
-  for (const it of items) if (it.kind === kind && !avoided(d, it)) {
+  for (const it of items) if (kindOf(it) === kind && it !== skip && !avoided(d, it)) {
     const dd = dist(it.x, it.z, d.x, d.z);
     if (dd < bd) { bd = dd; best = it; }
   }
   return best;
 }
 
-// Where to put the stick or leaf he's carrying: the nearest known hut that
-// needs it, or a new hut right here (not too close to another).
+// Where to put the material he's carrying: the nearest known hut that needs
+// it, or a new hut right here (not too close to another) if it's a stick or leaf.
 function buildSite(d) {
+  const kind = d.carry.kind;
   let best = null, bd = 25;
-  for (const s of knownHuts(d)) if (needs(s, d.carry) && !avoided(d, s)) {
+  for (const s of knownHuts(d)) if (needs(s, kind) && !avoided(d, s)) {
     const dd = dist(s.x, s.z, d.x, d.z);
     if (dd < bd) { bd = dd; best = s; }
   }
-  if (best) return { ref: best, x: best.x, z: best.z, why: best.done ? 'This hut needs patching up.' : `Bring my ${d.carry} to the hut.` };
-  if (shelters.some(s => dist(s.x, s.z, d.x, d.z) < 10)) return null; // one site at a time around here
+  if (best) return { ref: best, x: best.x, z: best.z,
+    why: best.tier >= 1 && best.health < 0.8 ? 'This hut needs patching up.' : best.tier >= 1 ? `Saving ${d.carry.name} to make the hut better.` : `Bring my ${d.carry.name} to the hut.` };
+  if (kind === 'fiber' || shelters.some(s => dist(s.x, s.z, d.x, d.z) < 10)) return null; // one site at a time around here
   const at = freeNear(d.x + Math.sin(d.dir) * 1.5, d.z + Math.cos(d.dir) * 1.5);
-  return { ref: null, x: at.x, z: at.z, why: `What if I put this ${d.carry} here… and started something?` };
+  return { ref: null, x: at.x, z: at.z, why: `What if I put this ${d.carry.name} here… and started something?` };
 }
 
-const gatherWhy = { stick: 'A good stick. I\'ll take it.', leaf: 'That leaf looks useful.', stone: 'A nice heavy stone.' };
+// The nearest landmark of a kind he knows, not recently stripped bare.
+function nearestKnown(d, kind) {
+  let best = null, bd = 12;
+  for (const k of d.mem.known.values()) if (k.t.kind === kind && !(k.t.bareUntil > sim.time) && !avoided(d, k.t)) {
+    const dd = dist(k.t.x, k.t.z, d.x, d.z);
+    if (dd < bd) { bd = dd; best = k.t; }
+  }
+  return best;
+}
+const beside = (d, t) => { const a = Math.atan2(d.z - t.z, d.x - t.x); return freeNear(t.x + Math.cos(a) * (t.r + 0.8), t.z + Math.sin(a) * (t.r + 0.8)); };
 
 // Every option available right now.
 export function options(d) {
@@ -163,25 +180,60 @@ export function options(d) {
     const p = partner(d);
     if (p) opts.push({ type: 'mate', ref: p, x: p.x, z: p.z, stop: 1.4, why: `${p.name} looks like a fine match.` });
   }
-  // Beak work: pick things up, crack coconuts, build huts.
-  for (const kind of ITEM_KINDS) if (d.carry !== kind) {
-    const it = nearestItem(d, kind);
-    if (it) opts.push({ type: 'gather', item: kind, ref: it, x: it.x, z: it.z, stop: 0.7, why: gatherWhy[kind] });
+  // Beak work, all close by. Pick up the nearest thing of each kind within 10 m
+  // (with an empty beak, or to swap for a made tool).
+  for (const kind of d.carry ? ['tool'] : ['stick', 'leaf', 'stone', 'shell', 'fiber', 'tool']) {
+    const it = nearestItem(d, kind, d.carry);
+    if (it) opts.push({ type: 'gather', ref: it, x: it.x, z: it.z, stop: 0.7, why: `That ${it.name} looks useful.` });
   }
-  const co = nearestItem(d, 'coconut');
+  const co = nearestItem(d, 'coconut', null, 20);
   if (co) opts.push({ type: 'crack', ref: co, x: co.x, z: co.z, stop: 0.8,
-    why: d.carry === 'stone' ? 'Crack that coconut with my stone.' : 'A coconut! Can I get into it?' });
-  if (d.carry === 'stick' || d.carry === 'leaf') {
-    const site = buildSite(d);
-    if (site) opts.push({ type: 'build', ...site, stop: 1.0 });
+    why: d.carry ? `Can I crack that coconut with my ${d.carry.name}?` : 'A coconut! Can I get into it?' });
+  if (d.carry) {
+    // Try what's in his beak against something nearby.
+    const near = items.filter(it => it.kind !== 'coconut' && dist(it.x, it.z, d.x, d.z) < 5 && !avoided(d, it))
+      .sort((p, q) => dist(p.x, p.z, d.x, d.z) - dist(q.x, q.z, d.x, d.z)).slice(0, 2);
+    for (const it of near) opts.push({ type: 'combine', ref: it, x: it.x, z: it.z, stop: 0.7, why: `What happens if I use my ${d.carry.name} on that ${it.name}?` });
+    if (MATERIALS.includes(d.carry.kind) && !d.carry.made) {
+      const site = buildSite(d);
+      if (site) opts.push({ type: 'build', ...site, stop: 1.0 });
+    }
+    // Work a stocked hut up a tier.
+    let hut = null, hd = 25;
+    for (const s of knownHuts(d)) if (stockFull(s) && !avoided(d, s) && dist(s.x, s.z, d.x, d.z) < hd) { hd = dist(s.x, s.z, d.x, d.z); hut = s; }
+    if (hut) opts.push({ type: 'work', ref: hut, x: hut.x, z: hut.z, stop: 1.0, why: `Use my ${d.carry.name} to make the hut better.` });
+  }
+  const palm = nearestKnown(d, 'palm');
+  if (palm) { const at = beside(d, palm); opts.push({ type: 'harvest', ref: palm, x: at.x, z: at.z, stop: 0.5,
+    why: d.carry ? `Cut some branches off ${palm.name} with my ${d.carry.name}.` : `Tug some branches off ${palm.name}.` }); }
+  const bush = nearestKnown(d, 'bush');
+  if (bush) { const at = beside(d, bush); opts.push({ type: 'strip', ref: bush, x: at.x, z: at.z, stop: 0.5,
+    why: d.carry ? `Strip fibre from ${bush.name} with my ${d.carry.name}.` : `Pull fibre off ${bush.name}.` }); }
+  // Keeping warm together: rest beside the nearest dodo, or by the nearest fire.
+  const buddy = sim.colony.filter(o => o !== d && !(o.act && (o.act.type === 'fight' || o.act.type === 'brawl')) && dist(o.x, o.z, d.x, d.z) < 8)
+    .sort((p, q) => dist(p.x, p.z, d.x, d.z) - dist(q.x, q.z, d.x, d.z))[0];
+  if (buddy) opts.push({ type: 'huddle', ref: buddy, x: buddy.x, z: buddy.z, stop: 0.9, dur: 10, why: `Snuggle up with ${buddy.name}.` });
+  const fire = fires.filter(f => dist(f.x, f.z, d.x, d.z) < 20).sort((p, q) => dist(p.x, p.z, d.x, d.z) - dist(q.x, q.z, d.x, d.z))[0];
+  if (fire) {
+    const a = Math.atan2(d.z - fire.z, d.x - fire.x), at = freeNear(fire.x + Math.cos(a) * 1.5, fire.z + Math.sin(a) * 1.5);
+    opts.push({ type: 'huddle', ref: fire, fire: true, x: at.x, z: at.z, stop: 0.5, dur: 10, why: 'Sit by the fire and get warm.' });
+    if (d.carry && !d.carry.made && MATERIALS.includes(d.carry.kind))
+      opts.push({ type: 'stoke', ref: fire, x: at.x, z: at.z, stop: 0.6, why: `Feed my ${d.carry.name} to the fire.` });
+  }
+  // Teaching: show the nearest dodo (within 8 m) a skill it lacks.
+  if (d.mem.skills.size) {
+    const pupil = sim.colony.filter(o => o !== d && !avoided(d, o) && !(o.act && o.act.lock) && dist(o.x, o.z, d.x, d.z) < 8 && teachable(d, o).length)
+      .sort((p, q) => dist(p.x, p.z, d.x, d.z) - dist(q.x, q.z, d.x, d.z))[0];
+    if (pupil) opts.push({ type: 'teach', ref: pupil, x: pupil.x, z: pupil.z, stop: 1.0,
+      why: `Show ${pupil.name} how to ${SKILLS[teachable(d, pupil)[0]]}.` });
   }
   // Rivals worth challenging: grown dodos he can see that are eating at a bush
   // or carrying something. At most the two nearest.
   const range = d.genes.sight * effects(d).sight;
   sim.colony.filter(o => o !== d && grown(o) >= 1 && !avoided(d, o) && dist(o.x, o.z, d.x, d.z) < range && (busyAtBush(o) || o.carry))
     .sort((a, b) => dist(a.x, a.z, d.x, d.z) - dist(b.x, b.z, d.x, d.z)).slice(0, 2)
-    .forEach(o => opts.push({ type: 'fight', ref: o, x: o.x, z: o.z, stop: 1.2, prize: busyAtBush(o) ? 'food' : o.carry,
-      why: busyAtBush(o) ? `${o.name} is eating at ${o.act.ref.t.name}. Chase them off!` : `${o.name} has a ${o.carry}. I want it.` }));
+    .forEach(o => opts.push({ type: 'fight', ref: o, x: o.x, z: o.z, stop: 1.2, prize: busyAtBush(o) ? 'food' : 'item',
+      why: busyAtBush(o) ? `${o.name} is eating at ${o.act.ref.t.name}. Chase them off!` : `${o.name} has a ${o.carry.name}. I want it.` }));
   opts.push({ type: 'idle', x: null, dur: rand(2, 4), why: 'Just looking around.' });
   return opts;
 }
@@ -203,17 +255,28 @@ function features(d, o) {
   f[i++] = d.mem.trust;
   f[i++] = explored(d);
   for (const w of WEATHER_INPUTS) f[i++] = weather.kind === w ? 1 : 0;
-  f[i++] = sheltered(d) ? 1 : 0;
-  for (const k of ITEM_KINDS) f[i++] = d.carry === k ? 1 : 0;   // what's in his beak
-  for (const k of ITEM_KINDS) f[i++] = o.item === k ? 1 : 0;    // which item a 'gather' is for
+  f[i++] = shelterLevel(d) / 5;
+  const held = d.carry && d.carry.props, tgt = (o.type === 'gather' || o.type === 'combine') && o.ref.props;
+  for (const k of PROPS) f[i++] = held ? held[k] : 0;  // what's in his beak
+  for (const k of PROPS) f[i++] = tgt ? tgt[k] : 0;    // the item this option is about
+  const pw = powers(d.carry);
+  for (const k of Object.keys(POWER)) f[i++] = pw[k];  // what his held item is good for
   f[i++] = d.genes.beak;
   f[i++] = d.practice;
-  f[i++] = o.type === 'build' && o.ref ? progress(o.ref) : 0;
+  const hut = (o.type === 'build' || o.type === 'work' || o.type === 'shelter') && o.ref && o.ref.tier !== undefined ? o.ref : null;
+  f[i++] = o.type === 'build' && hut ? progress(hut) : 0;
+  f[i++] = hut ? hut.tier / 5 : 0;
+  f[i++] = o.type === 'work' && hut ? Math.min(2, pw.chop / toolNeed(hut.tier + 1)) / 2 : 0; // is his tool up to it?
   const rival = o.type === 'fight' ? o.ref : null, rec = rival && d.mem.rivals.get(rival.id);
   f[i++] = rival ? (rival.genes.size - d.genes.size) / 0.35 : 0;
   f[i++] = rival ? rival.energy / 100 : 0;
   f[i++] = rec && rec.lost > rec.won ? 1 : 0;
   f[i++] = rival && o.prize === 'food' ? 1 : 0;
+  f[i++] = d.warmth;
+  f[i++] = d.wet;
+  const other = o.type === 'fight' || o.type === 'mate' || o.type === 'teach' || (o.type === 'huddle' && !o.fire) ? o.ref : null;
+  f[i++] = other && kin(d, other) ? 1 : 0;                                       // family?
+  f[i++] = (o.type === 'huddle' && o.fire) || o.type === 'stoke' ? Math.min(1, o.ref.fuel / 300) : 0; // how lively the fire is
   return f;
 }
 
@@ -223,10 +286,17 @@ function label(o) {
   if (o.type === 'sleep') return o.ref ? 'Nap by ' + o.ref.name : 'Nap here';
   if (o.type === 'mate') return 'Court ' + o.ref.name;
   if (o.type === 'shelter') return !o.ref ? 'Stay sheltered' : o.ref.name ? 'Shelter by ' + o.ref.name : 'Shelter in a hut';
-  if (o.type === 'gather') return 'Pick up a ' + o.item;
+  if (o.type === 'gather') return 'Pick up the ' + o.ref.name;
+  if (o.type === 'combine') return 'Use it on the ' + o.ref.name;
+  if (o.type === 'harvest') return 'Get branches from ' + o.ref.name;
+  if (o.type === 'strip') return 'Get fibre from ' + o.ref.name;
+  if (o.type === 'work') return `Raise a hut to tier ${o.ref.tier + 1}`;
   if (o.type === 'crack') return 'Crack a coconut';
+  if (o.type === 'huddle') return o.fire ? 'Sit by the fire' : 'Huddle with ' + o.ref.name;
+  if (o.type === 'stoke') return 'Feed the fire';
+  if (o.type === 'teach') return 'Teach ' + o.ref.name;
   if (o.type === 'fight') return (o.prize === 'food' ? 'Chase off ' : 'Rob ') + o.ref.name;
-  if (o.type === 'build') return o.ref ? (o.ref.done ? 'Repair a hut' : 'Add to a hut') : 'Start a hut';
+  if (o.type === 'build') return o.ref ? (o.ref.tier >= 1 ? 'Stock or repair a hut' : 'Add to a hut') : 'Start a hut';
   return names[o.type];
 }
 

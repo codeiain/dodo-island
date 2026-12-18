@@ -7,7 +7,7 @@ export const sim = {
   eggs: [],         // eggs waiting to hatch
   fruit: [],        // fruit dropped by the player
   selected: null,   // the dodo the camera follows and the mind panel shows
-  stats: { born: 0, starved: 0, old: 0, maxGen: 1, newcomers: 0, cracked: 0, stoneCracks: 0, huts: 0, fights: 0 },
+  stats: { born: 0, starved: 0, old: 0, maxGen: 1, newcomers: 0, cracked: 0, stoneCracks: 0, huts: 0, fights: 0, maxTier: 0, bestTool: null, froze: 0, fires: 0, taught: 0, lessons: 0, taughtSkills: [] },
   history: [],      // periodic averages of living dodos' traits
   founders: null,   // average traits of the first dodos
 };

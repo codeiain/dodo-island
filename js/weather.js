@@ -9,7 +9,7 @@
 import { THREE, dist } from './util.js';
 import { scene } from './scene.js';
 import { things } from './world.js';
-import { inShelter } from './crafts.js';
+import { shelterTier } from './crafts.js';
 import { sim, note } from './state.js';
 
 export const KINDS = {
@@ -41,23 +41,27 @@ export function updateWeather(dt) {
   if (weather.kind === 'storm') for (const t of things) if (t.fruitful && t.berries > 0 && Math.random() < dt * 0.01) t.berries--;
 }
 
-// Under a palm or inside a finished hut.
-export const sheltered = d => inShelter(d.x, d.z) || things.some(t => t.kind === 'palm' && dist(t.x, t.z, d.x, d.z) < 2.7);
+// How well sheltered he is: 0 in the open, 1 under a palm or in a tier-1 hut, higher in better huts.
+export const shelterLevel = d => Math.max(shelterTier(d.x, d.z), things.some(t => t.kind === 'palm' && dist(t.x, t.z, d.x, d.z) < 2.7) ? 1 : 0);
+export const sheltered = d => shelterLevel(d) > 0;
 
 // Multipliers for one dodo right now.
 //   food   hunger rate     move   energy cost of moving
 //   still  energy cost of standing about    nap   how fast sleep restores energy
 //   sight  how far he sees
 export function effects(d) {
-  const s = sheltered(d), k = weather.kind;
-  if (k === 'rain') return { food: 1, move: 1.15, still: 1, nap: s ? 1 : 0.6, sight: 0.75 };
-  if (k === 'storm') return { food: s ? 1 : 1.2, move: 1.4, still: s ? 1 : 1.4, nap: s ? 1 : 0.4, sight: 0.5 };
-  if (k === 'heat') return { food: 0.9, move: 1.4, still: s ? 0.8 : 1.5, nap: s ? 1.1 : 0.7, sight: 1 };
-  if (k === 'cold') {
+  const lvl = shelterLevel(d), s = lvl > 0, k = weather.kind;
+  let e;
+  if (k === 'rain') e = { food: 1, move: 1.15, still: 1, nap: s ? 1 : 0.6, sight: 0.75 };
+  else if (k === 'storm') e = { food: s ? 1 : 1.2, move: 1.4, still: s ? 1 : 1.4, nap: s ? 1 : 0.4, sight: 0.5 };
+  else if (k === 'heat') e = { food: 0.9, move: 1.4, still: s ? 0.8 : 1.5, nap: s ? 1.1 : 0.7, sight: 1 };
+  else if (k === 'cold') {
     const chill = Math.max(1.05, 1.4 - (d.genes.size - 1) * 1.5); // bigger bodies keep warm
-    return { food: s ? chill * 0.85 : chill, move: 1, still: 1, nap: 0.9, sight: 1 };
-  }
-  return { food: 1, move: 1, still: 1, nap: 1, sight: 1 };
+    e = { food: s ? chill * 0.85 : chill, move: 1, still: 1, nap: 0.9, sight: 1 };
+  } else e = { food: 1, move: 1, still: 1, nap: 1, sight: 1 };
+  // Better huts (tier 2+) shelter more: less hunger and strain, deeper sleep, in any weather.
+  if (lvl > 1) { const b = Math.max(0.7, 1 - 0.06 * (lvl - 1)); e.food *= b; e.still *= b; e.nap *= 1 + 0.12 * (lvl - 1); }
+  return e;
 }
 
 // ---- Looks ----

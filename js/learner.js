@@ -10,14 +10,15 @@
 // each decision the previous one becomes an experience: (what he picked,
 // reward since, options he had next). Replaying experiences teaches the network
 //   Q(picked) ≈ reward + GAMMA * best Q of the next options.
-export const TYPES = ['fruit', 'heard', 'bush', 'explore', 'wander', 'sleep', 'idle', 'mate', 'shelter', 'gather', 'crack', 'build', 'fight'];
+export const TYPES = ['fruit', 'heard', 'bush', 'explore', 'wander', 'sleep', 'idle', 'mate', 'shelter', 'gather', 'crack', 'build', 'fight', 'combine', 'harvest', 'strip', 'work', 'huddle', 'stoke', 'teach'];
 export const WEATHER_INPUTS = ['rain', 'storm', 'heat', 'cold']; // sunny = all zero
-export const ITEM_KINDS = ['stick', 'leaf', 'stone'];
-// option type, 9 basics, weather, sheltered, what he carries, which item an option is about, beak gene, practice, hut progress,
+// option type, 9 basics, weather, shelter level, the properties of what he holds and of the item an option is
+// about (5 each), what his held item is good for (4), beak gene, practice, hut progress, hut tier, tool fit,
 // and for a fight: rival's size relative to his, rival's energy, whether that rival beat him before, whether it's over food
-export const N_FEATURES = TYPES.length + 9 + WEATHER_INPUTS.length + 1 + ITEM_KINDS.length * 2 + 3 + 4;
+// plus warmth, wetness, whether the other dodo is family, and how much fuel a fire has
+export const N_FEATURES = TYPES.length + 9 + WEATHER_INPUTS.length + 1 + 5 + 5 + 4 + 2 + 3 + 4 + 4;
 // Chance of a random choice, so he keeps trying new things: high when young, settling to 8%.
-export const exploreRate = d => Math.max(0.08, 0.35 - d.L.decisions / 300);
+export const exploreRate = d => Math.max(0.06, 0.35 - d.L.decisions / 250);
 const GAMMA = 0.9, LR = 0.01, BATCH = 32, BUFFER = 3000;
 // Innate signals, not decisions: pain from hunger, the taste of food, and the
 // drive to breed. What to do about them is up to the network.
@@ -26,7 +27,12 @@ const GAMMA = 0.9, LR = 0.01, BATCH = 32, BUFFER = 3000;
 // tiredness penalties makes dying (which ends them) look almost as good as living.
 export const REWARD = {
   alive: 0.05,       // per second alive
-  death: -12, collapse: -1.5, mate: 2, bite: 0.3, nest: 0.4, built: 1,
+  death: -12, collapse: -1.5, mate: 2, bite: 0.3, nest: 0.4, built: 1, // built: × the hut's new tier
+  tinker: 0.3,       // making something better than what he started with (an urge to play and improve)
+  fire: 1,           // making or capturing fire (it feels good: warm, bright)
+  teach: 0.15,       // showing another dodo a skill; doubled for family (like a parent's drive)
+  coldPain: 0.4,     // per second, growing as warmth falls below 0.6
+  wetMisery: 0.1,    // per second × wetness
   beaten: -1,        // pain of losing a fight
   brawl: -0.2,       // effort of fighting, even when he wins
   hungerPain: 0.5,   // per second, growing as food falls below 30
@@ -35,8 +41,19 @@ export const REWARD = {
 
 // `heritage`: experiences passed down from parents (what they lived through),
 // so a chick learns from them as well as from its own life.
+// A bigger brain learns more from each round of practice.
 export function newLearner(net, heritage = []) {
-  return { net, buffer: heritage.slice(), pending: null, decisions: 0, avgReward: 0, avgLoss: 0, bonus: 0, lastOpts: [] };
+  return { net, buffer: heritage.slice(), pending: null, decisions: 0, avgReward: 0, avgLoss: 0, bonus: 0, lastOpts: [],
+    batch: Math.max(8, Math.round(net.nH * 1.4)) };
+}
+
+// Culture: dodos watching nearby learn from what another just pulled off, as if
+// they'd tried it themselves (the act, and the reward it brought).
+export function observe(d, watchers, amount) {
+  const p = d.L.pending;
+  if (!p) return 0;
+  for (const o of watchers) o.L.buffer.push({ x: p.x, r: amount, next: [] });
+  return watchers.length;
 }
 
 // A sample of a dodo's experiences to hand down, favouring the most recent.
@@ -82,7 +99,7 @@ export function lifeEnded(d, penalty) {
 }
 
 function replay(L) {
-  const n = Math.min(BATCH, L.buffer.length);
+  const n = Math.min(L.batch || BATCH, L.buffer.length);
   let loss = 0;
   for (let i = 0; i < n; i++) {
     const e = L.buffer[(Math.random() * L.buffer.length) | 0];

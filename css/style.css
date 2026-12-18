@@ -16,7 +16,7 @@ summary{cursor:pointer;font-weight:600;font-size:17px;min-height:28px}
 .bar span:first-child{width:52px}
 .meter{flex:1;height:8px;background:#d6e8ec;border-radius:9px;overflow:hidden}
 .meter i{display:block;height:100%;transition:width .3s}
-#food{background:#f2a43a}#energy{background:#4aa3c7}
+#food{background:#f2a43a}#energy{background:#4aa3c7}#warmth{background:#e2562f}#wet{background:#6c8fb5}
 #map{width:150px;height:150px;margin:10px auto 4px;border-radius:50%}
 h2{font-size:14px;margin:8px 0 2px;color:#3a8aa3;font-weight:600}
 ul{margin:0;padding:0 0 0 18px;font-size:14px}

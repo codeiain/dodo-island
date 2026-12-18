@@ -23,7 +23,7 @@ function update(dt) {
   sim.time += dt;
   updateWeather(dt);
   updateWorld(dt, KINDS[weather.kind].regrow);
-  for (const n of updateCrafts(dt, weather.kind === 'storm')) note(n);
+  for (const n of updateCrafts(dt, weather.kind)) note(n);
   // When the weather changes, every dodo who's awake and free reconsiders.
   if (weather.kind !== lastKind) {
     lastKind = weather.kind;

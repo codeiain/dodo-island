@@ -47,13 +47,16 @@ export class MLP {
     return m;
   }
 
-  // Child brain: each hidden neuron (its incoming weights, bias and outgoing
-  // weight) comes whole from one parent or the other.
-  static cross(a, b) {
-    const c = a.clone(), n = a.nIn;
-    for (let j = 0; j < a.nH; j++) if (Math.random() < 0.5) {
-      for (let i = 0; i < n; i++) c.w1[j * n + i] = b.w1[j * n + i];
-      c.b1[j] = b.b1[j]; c.w2[j] = b.w2[j];
+  // Child brain with `nH` hidden neurons (brain size is inherited and can
+  // evolve): each neuron (its incoming weights, bias and outgoing weight) comes
+  // whole from a parent that has one in that place; extra neurons start out
+  // small and random, so a bigger brain doesn't scramble what was inherited.
+  static cross(a, b, nH = a.nH) {
+    const c = new MLP(a.nIn, nH), n = a.nIn;
+    for (let j = 0; j < nH; j++) {
+      const from = [a, b].filter(m => j < m.nH), src = from[(Math.random() * from.length) | 0];
+      if (src) { for (let i = 0; i < n; i++) c.w1[j * n + i] = src.w1[j * n + i]; c.b1[j] = src.b1[j]; c.w2[j] = src.w2[j]; }
+      else { for (let i = 0; i < n; i++) c.w1[j * n + i] *= 0.3; c.w2[j] *= 0.1; }
     }
     c.b2 = (a.b2 + b.b2) / 2;
     return c;

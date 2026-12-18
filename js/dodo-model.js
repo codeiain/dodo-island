@@ -74,17 +74,12 @@ export function buildModel(genes) {
     }
     group.add(leg); legs.push(leg);
   }
-  // What he can hold in his beak (one shown at a time)
-  const carry = {};
-  for (const k of ['stick', 'leaf', 'stone']) {
-    const m = itemMesh(k); m.position.set(0, -0.12, 0.85); m.visible = false;
-    if (k === 'stick') m.rotation.set(0, Math.PI / 2, Math.PI / 2);
-    head.add(m); carry[k] = m;
-  }
+  // Whatever he holds in his beak goes here (rebuilt when it changes).
+  const holder = new THREE.Group(); holder.position.set(0, -0.12, 0.85); head.add(holder);
   const zzz = new THREE.Sprite(zzzMat); zzz.scale.set(0.9, 0.9, 1); zzz.visible = false;
   const heart = new THREE.Sprite(heartMat); heart.scale.set(0.7, 0.7, 1); heart.visible = false;
   scene.add(group, zzz, heart);
-  return { group, body, head, wings, legs, eyes, zzz, heart, carry };
+  return { group, body, head, wings, legs, eyes, zzz, heart, holder, heldId: null };
 }
 
 export function removeModel(m) { scene.remove(m.group, m.zzz, m.heart); }
@@ -94,8 +89,13 @@ const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 // Pose a dodo's model from its state. dt is real seconds; speed is the sim speed.
 // `grown` is 0..1 (chicks start small).
 export function pose(d, dt, speed, grown) {
-  const { group, body, head, wings, legs, eyes, zzz, heart, carry } = d.model;
-  for (const k in carry) carry[k].visible = d.carry === k;
+  const { group, body, head, wings, legs, eyes, zzz, heart, holder } = d.model;
+  const held = d.carry ? d.carry.id + ':' + d.carry.name : null;
+  if (d.model.heldId !== held) {
+    d.model.heldId = held;
+    holder.clear();
+    if (d.carry) { const m = itemMesh(d.carry); m.rotation.y = Math.PI / 2; m.scale.setScalar(0.8); holder.add(m); }
+  }
   d.animT += dt;
   let walkPhase = 0, bob = 0, headPitch = 0, wingFlap = 0, crouch = 0;
   const an = d.anim, t = d.animT;
@@ -108,6 +108,8 @@ export function pose(d, dt, speed, grown) {
     head.rotation.y = Math.sin(t * 0.6) * 0.5;
   } else if (an === 'peck' || an === 'eat') {
     headPitch = Math.max(0, Math.sin(t * (an === 'eat' ? 10 : 9))) * 1.0; crouch = 0.1;
+  } else if (an === 'huddle') {
+    crouch = 0.3; headPitch = 0.3; bob = Math.sin(t * 20) * (d.warmth < 0.4 ? 0.02 : 0); // shivers when cold
   } else if (an === 'sleep') {
     crouch = 0.35; headPitch = 0.6;
   } else if (an === 'fight') {

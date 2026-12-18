@@ -17,6 +17,7 @@ export function newMemory() {
     avoid: new Map(), // target object -> time until which it's given up on
     huts: new Set(),  // ids of huts he has seen
     rivals: new Map(), // dodo id -> { won, lost }: fights with that dodo
+    skills: new Map(), // skill -> experiences that taught it (learned himself or taught by others)
   };
 }
 
@@ -39,6 +40,6 @@ export function perceive(d) {
     m.known.set(t.id, { t, v: 1, visits: 0, fruitful: false, left: 0, last: 0, rate: 40 });
     learn(d, 'Found ' + t.name);
   }
-  for (const h of shelters) if (!m.huts.has(h.id) && dist(h.x, h.z, d.x, d.z) < s) { m.huts.add(h.id); if (h.done) learn(d, 'Found a hut'); }
+  for (const h of shelters) if (!m.huts.has(h.id) && dist(h.x, h.z, d.x, d.z) < s) { m.huts.add(h.id); if (h.tier >= 1) learn(d, 'Found a hut'); }
   for (const f of sim.fruit) if (f.userData.landed && dist(f.position.x, f.position.z, d.x, d.z) < s) f.userData.seenBy.add(d.id);
 }

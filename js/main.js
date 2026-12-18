@@ -2,7 +2,7 @@
 import { THREE, dist } from './util.js';
 import { scene, camera, renderer } from './scene.js';
 import { sea, updateWorld, BIOME_KEYS, biomeAt } from './world.js';
-import { sim, note, BALANCE } from './state.js';
+import { sim, note, BALANCE, pace } from './state.js';
 import { pose } from './dodo-model.js';
 import { updateFruit } from './fruit.js';
 import { updateDodo, hearThud, think, asleep, care, cropReady, indexDodos } from './behaviour.js';
@@ -21,8 +21,15 @@ const SAMPLE_EVERY = 20; // seconds between trait-average samples for the chart
 // (When the next trait sample is due is kept in sim.nextSample, so New colony can reset it.)
 const lastKind = {}; // biome -> weather last step
 
-// One simulation step: world, falling fruit, every dodo, eggs, then bookkeeping.
+// Advance the island by `dt` seconds of real-time-equivalent, times the life pace (BALANCE.lifePace): at pace 2
+// everything happens twice as fast (days, weather, berries, hunger, walking, lives), as if time ran faster.
+// Long steps are split into pieces of at most 0.3 s so nothing gets coarser.
 function update(dt) {
+  let left = dt * pace();
+  while (left > 1e-9) { const s = Math.min(0.3, left); step(s); left -= s; }
+}
+// One simulation step: world, falling fruit, every dodo, eggs, then bookkeeping.
+function step(dt) {
   sim.time += dt;
   updateWeather(dt);
   for (const t of updateWorld(dt, b => KINDS[weatherIn(b)].regrow)) cropReady(t);
@@ -92,7 +99,7 @@ function tick() {
   }
   document.body.classList.toggle('fast', fast);
   if (!fast) {
-    for (const d of sim.colony) pose(d, dt, sim.speed, grown(d));
+    for (const d of sim.colony) pose(d, dt, sim.speed * pace(), grown(d)); // (legs keep up with faster time)
     sea.position.y = -0.35 + Math.sin(sim.time * 0.8) * 0.05;
     updateCamera(dt);
     drawWeather(dt, cam.fx, cam.fz);

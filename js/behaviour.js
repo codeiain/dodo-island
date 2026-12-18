@@ -1,7 +1,7 @@
 ﻿// Carrying out actions (walking, eating, foraging, sleeping, courting), the
 // body's needs, and death. Every function works on one dodo `d`.
 import { rand, dist } from './util.js';
-import { sim, note, MATURE, MATE_COOLDOWN, BALANCE, pace } from './state.js';
+import { sim, note, MATURE, MATE_COOLDOWN, BALANCE } from './state.js';
 import { thingsNear, blocked, biomeAt, BIOMES, MAX_BERRIES, freeNear, plantBush, canPlant, cellAt } from './world.js';
 import { learn, perceive, avoid } from './memory.js';
 import { choose, busyAtBush } from './brain.js';
@@ -638,7 +638,7 @@ function court(d, a) {
     layEgg(d, p);
     for (const x of [d, p]) {
       x.food = Math.max(0, x.food - 10); // making an egg costs food
-      x.mateReadyAt = sim.time + MATE_COOLDOWN / pace();
+      x.mateReadyAt = sim.time + MATE_COOLDOWN;
       x.longing = 0;
       reward(x, REWARD.mate);
     }
@@ -823,7 +823,7 @@ export function updateDodo(d, dt) {
   if (d.food < 30) reward(d, -REWARD.hungerPain * (1 - d.food / 30) * dt);
   if (d.water < 30) reward(d, -REWARD.thirstPain * (1 - d.water / 30) * dt);
   // The urge to breed builds over about a day once he's grown and free to.
-  if (age(d) >= MATURE / pace() && sim.time >= d.mateReadyAt) d.longing = Math.min(1, d.longing + dt * pace() / DAY);
+  if (age(d) >= MATURE && sim.time >= d.mateReadyAt) d.longing = Math.min(1, d.longing + dt / DAY);
   if (d.longing > 0) reward(d, -REWARD.longing * d.longing * dt);
   if (d.energy < 20 && !sleeping) reward(d, -REWARD.tiredPain * (1 - d.energy / 20) * dt);
   d.starving = d.food === 0 ? d.starving + dt : 0;

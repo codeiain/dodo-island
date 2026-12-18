@@ -16,7 +16,7 @@ After=network.target
 [Service]
 User=pi
 WorkingDirectory=/home/pi/dodo-island
-# For the fastest evolution, also add for example: --life-pace 2 --max-per-colony 30 (see the README)
+# To keep a long run fast as colonies grow, also add for example: --max-per-colony 30 (see the README)
 ExecStart=/usr/bin/node server/server.mjs --port 8080 --speed max --save-every 5
 Restart=always
 RestartSec=10

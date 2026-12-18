@@ -2,7 +2,7 @@
 import { THREE, rand } from './util.js';
 import { scene, mesh } from './scene.js';
 import { freeNear, biomeAt, biomeCentre, BIOMES, BIOME_KEYS, resetPlanted } from './world.js';
-import { sim, START_DODOS, MATURE, HATCH_TIME, BALANCE, pace } from './state.js';
+import { sim, START_DODOS, MATURE, HATCH_TIME, BALANCE } from './state.js';
 import { randomGenes, breed, TRAITS, traitsOf, fromTraits } from './genes.js';
 import { buildModel, removeModel } from './dodo-model.js';
 import { newMemory, learn } from './memory.js';
@@ -22,7 +22,7 @@ const nextName = () => NAMES[named % NAMES.length] + (named++ >= NAMES.length ? 
 export const age = d => sim.time - d.born;
 // Parent, child or sibling.
 export const kin = (a, b) => a.parentIds.includes(b.id) || b.parentIds.includes(a.id) || a.parentIds.some(id => b.parentIds.includes(id));
-export const grown = d => Math.min(1, age(d) * pace() / MATURE);
+export const grown = d => Math.min(1, age(d) / MATURE);
 
 // Each colony: { id, biome, name, hue, best: hall-of-fame record }.
 const HUES = { grass: 0.3, forest: 0.4, desert: 0.07, tundra: 0.58, wetland: 0.78 };
@@ -32,7 +32,7 @@ const colonyAt = (x, z) => sim.colonies.find(c => c.biome === biomeAt(x, z)) || 
 
 export function createDodo(genes, x, z, gen = 1, parents = null, heritage = [], parentIds = [], colony = 0) {
   const d = {
-    id: nextId++, name: nextName(), gen, parents, genes, born: sim.time, lifespan: rand(540, 780) / pace(), children: 0,
+    id: nextId++, name: nextName(), gen, parents, genes, born: sim.time, lifespan: rand(540, 780), children: 0,
     x, z, dir: rand(0, 6.28), side: 1,
     food: 70, energy: 80, water: 80, parched: 0,
     stash: [],        // berries saved in a throat pouch (each: its poison, 0 if safe)
@@ -71,7 +71,7 @@ export function canMate(d) {
   // (A full colony lays no more eggs until some die: see maxPerColony in BALANCE.)
   const cap = BALANCE.maxPerColony;
   if (cap && (sim.colonySize?.[d.colony] || 0) >= cap) return false;
-  return age(d) * pace() >= MATURE && d.food > 45 && d.energy > 35 && sim.time >= d.mateReadyAt
+  return age(d) >= MATURE && d.food > 45 && d.energy > 35 && sim.time >= d.mateReadyAt
     && !(d.act && d.act.type === 'sleep' && d.phase === 'do');
 }
 
@@ -102,7 +102,7 @@ export function layEgg(a, b) {
   // Whether it will hatch depends on how closely related the parents are (see fertility() in species.js):
   // distant parents' eggs often don't, which is what lets species split apart.
   const fertile = Math.random() < fertility(a.genes, b.genes);
-  sim.eggs.push({ x: p.x, z: p.z, ...eggMesh(p.x, p.z), hatchAt: sim.time + HATCH_TIME / pace(), genes, gen: Math.max(a.gen, b.gen) + 1, parents: [a.name, b.name], parentIds: [a.id, b.id], colony: a.colony, // chicks join the colony of the parent who courted
+  sim.eggs.push({ x: p.x, z: p.z, ...eggMesh(p.x, p.z), hatchAt: sim.time + HATCH_TIME, genes, gen: Math.max(a.gen, b.gen) + 1, parents: [a.name, b.name], parentIds: [a.id, b.id], colony: a.colony, // chicks join the colony of the parent who courted
     heritage: [...heritageOf(a, HERITAGE / 2), ...heritageOf(b, HERITAGE / 2)], fertile, species: speciesForNew({ genes }, [a, b]) });
   a.children++; b.children++;
   if (a.colony !== b.colony) sim.stats.mixed = (sim.stats.mixed || 0) + 1; // eggs with parents from two colonies

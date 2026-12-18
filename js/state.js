@@ -28,15 +28,16 @@ export const HATCH_TIME = 20;
 //   studyEvery   seconds between a dodo's extra practice sessions (brain training between decisions). Training
 //                is about half of all the computing; raising this (e.g. to 4 on a Raspberry Pi) runs faster
 //                but dodos learn a little more slowly.
-//   lifePace     how fast lives go: 2 halves the age to breed, the wait between eggs, hatching and lifespan, so
-//                twice the generations per game day (faster evolution), but each dodo has half as long to learn,
-//                teach and build. Safe up to about 3; beyond that lives get too short for culture.
+//   lifePace     how fast the whole island runs: at 2, everything happens twice as fast (days, weather, berries,
+//                hunger, walking, growing up, lives), as if time ran faster. Every life is the same as at 1, just
+//                quicker; the computer does the same work per game second, so a computer that's already flat out
+//                (a server at --speed max) can't go faster this way.
 //   maxPerColony how many dodos (and eggs) a colony can hold before it stops laying (0 = no limit). Keeps a long
 //                run fast: the cost of simulating grows faster than the number of dodos.
 //   fastStep     time step (seconds) on a server when nobody is watching: bigger steps, less work per game day
 //                (movement is a little rougher; nobody sees it). 0 = always the normal step.
 export const BALANCE = { regrow: 2, chill: 0.8, freezeAfter: 90, starve: 45, studyEvery: 2, lifePace: 1, maxPerColony: 0, fastStep: 0.25 };
-// Life's timings at the current pace (see lifePace).
+// How fast the island's clock runs (see lifePace; used by update() in main.js).
 export const pace = () => Math.max(0.1, BALANCE.lifePace || 1);
 export const STARVE_LIMIT = 30; // kept for reference: BALANCE.starve is what's used
 

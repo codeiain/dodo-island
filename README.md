@@ -149,5 +149,6 @@ There are no recipes. Every item is five numbers: **hard, sharp, long, heavy, bi
 
 ## Controls
 
+- **W/A/S/D** or the arrow keys move around the island (Shift for faster), **Q/E** turn. Moving stops following a dodo.
 - Tap a dodo (or pick one in the Colony panel) to follow it and see its mind; tap the ground to drop fruit; drag to orbit, scroll or pinch to zoom.
 - **Call dodo** calls the one you're following, **Speed ×1/×3/×8/×20** to watch evolution faster, **Add dodo** adds a dodo where you're looking (random traits, a brain and some experiences copied from a random colony member, no memories or skills), **New colony** to start again with six random founders.

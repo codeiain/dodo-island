@@ -7,7 +7,7 @@ import { dropFruit } from './fruit.js';
 import { start, asleep } from './behaviour.js';
 import { foundColony, addDodo } from './colony.js';
 
-export const cam = { yaw: 0.6, pitch: 0.6, dist: 20, fx: 0, fz: 0 };
+export const cam = { yaw: 0.6, pitch: 0.6, dist: 20, fx: 0, fz: 0, follow: true };
 let moved = 0;
 const pointers = new Map();
 const el = renderer.domElement;
@@ -44,7 +44,7 @@ el.addEventListener('pointerup', e => {
     if (h && h.distance < best) { best = h.distance; hitDodo = d; }
   }
   if (hitDodo) {
-    sim.selected = hitDodo;
+    sim.selected = hitDodo; cam.follow = true;
     if (!(hitDodo.act && hitDodo.act.type === 'court')) start(hitDodo, { type: 'pet', x: null, lock: true, why: asleep(hitDodo) ? 'Huh? Oh, a pat. Nice.' : 'Yay, a pat!' });
     return;
   }
@@ -56,7 +56,7 @@ el.addEventListener('wheel', e => { e.preventDefault(); cam.dist = Math.min(80, 
 
 document.getElementById('roster').addEventListener('click', e => {
   const b = e.target.closest('button[data-id]');
-  if (b) sim.selected = sim.colony.find(d => d.id === +b.dataset.id) || sim.selected;
+  if (b) { sim.selected = sim.colony.find(d => d.id === +b.dataset.id) || sim.selected; cam.follow = true; }
 });
 
 document.getElementById('call').onclick = () => {
@@ -72,14 +72,41 @@ speedBtn.onclick = () => { sim.speed = speeds[(speeds.indexOf(sim.speed) + 1) % 
 // Add a dodo where you're looking, and follow it.
 const addBtn = document.getElementById('add');
 addBtn.onclick = () => {
-  sim.selected = addDodo(cam.fx, cam.fz);
+  sim.selected = addDodo(cam.fx, cam.fz); cam.follow = true;
 };
 document.getElementById('forget').onclick = () => { events.length = 0; foundColony(); };
 
 // Camera follows the selected dodo softly.
+// Keyboard: W/A/S/D or arrows move around the island (relative to where the
+// camera faces), Shift goes faster, Q/E turn. Moving stops following a dodo;
+// tapping one (or picking it in the colony list) follows again.
+const keys = new Set();
+const MOVE = { KeyW: [0, 1], ArrowUp: [0, 1], KeyS: [0, -1], ArrowDown: [0, -1], KeyA: [-1, 0], ArrowLeft: [-1, 0], KeyD: [1, 0], ArrowRight: [1, 0] };
+addEventListener('keydown', e => {
+  if (e.target.closest && e.target.closest('input, textarea, select')) return;
+  if (MOVE[e.code] || e.code === 'KeyQ' || e.code === 'KeyE') { keys.add(e.code); e.preventDefault(); }
+  if (e.key === 'Shift') keys.add('Shift');
+});
+addEventListener('keyup', e => { keys.delete(e.code); if (e.key === 'Shift') keys.delete('Shift'); });
+addEventListener('blur', () => keys.clear());
+
 export function updateCamera(dt) {
+  let mx = 0, mz = 0;
+  for (const k of keys) if (MOVE[k]) { mx += MOVE[k][0]; mz += MOVE[k][1]; }
+  if (keys.has('KeyQ')) cam.yaw += dt * 1.6;
+  if (keys.has('KeyE')) cam.yaw -= dt * 1.6;
+  if (mx || mz) {
+    cam.follow = false;
+    const speed = (keys.has('Shift') ? 40 : 15) * dt / Math.hypot(mx, mz);
+    // Forward is from the camera towards where it looks; right is across.
+    const fx = -Math.sin(cam.yaw), fz = -Math.cos(cam.yaw), rx = Math.cos(cam.yaw), rz = -Math.sin(cam.yaw);
+    cam.fx += (fx * mz + rx * mx) * speed;
+    cam.fz += (fz * mz + rz * mx) * speed;
+    const r = Math.hypot(cam.fx, cam.fz), lim = R + 10; // stay over the island
+    if (r > lim) { cam.fx *= lim / r; cam.fz *= lim / r; }
+  }
   const d = sim.selected;
-  if (d) {
+  if (d && cam.follow) {
     cam.fx += (d.x - cam.fx) * dt * 1.5;
     cam.fz += (d.z - cam.fz) * dt * 1.5;
   }

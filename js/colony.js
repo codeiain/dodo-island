@@ -7,6 +7,7 @@ import { randomGenes, breed, TRAITS } from './genes.js';
 import { buildModel, removeModel } from './dodo-model.js';
 import { newMemory, learn } from './memory.js';
 import { newLearner, heritageOf, HERITAGE } from './learner.js';
+import { note } from './state.js';
 import { resetCrafts } from './crafts.js';
 
 const NAMES = ['Pip', 'Moss', 'Fig', 'Bramble', 'Clover', 'Pebble', 'Tansy', 'Wren', 'Juniper', 'Sorrel', 'Basil', 'Nutmeg',
@@ -117,12 +118,30 @@ export function foundColony() {
 // With fewer than two dodos left nobody can breed, so a newcomer washes ashore.
 // Its traits are random, but its brain and experiences are copied (brain with
 // mutations) from the last dodo to die, so the colony's learning isn't lost.
+// You add a dodo near (x, z). It has random traits, and a brain copied (with
+// mutations) from a random member of the colony, with some of that dodo's
+// experiences, so it has a fair chance. No memories of the island, no skills.
+// Returns null when the island is full.
+export function addDodo(x, z) {
+  if (sim.colony.length + sim.eggs.length >= CAP) return null;
+  const g = randomGenes(), model = sim.colony[(Math.random() * sim.colony.length) | 0];
+  if (model) { g.brain = model.L.net.nH; g.net = model.L.net.clone().mutate(0.1, 0.05); }
+  const p = freeNear(x, z);
+  const d = createDodo(g, p.x, p.z, sim.stats.maxGen, null, model ? heritageOf(model) : []);
+  d.origin = 'added';
+  learn(d, 'Arrived on the island');
+  note(`${d.name} joined the colony`);
+  sim.stats.added = (sim.stats.added || 0) + 1;
+  return d;
+}
+
 export function newcomers() {
   while (sim.colony.length + sim.eggs.length < 2) {
     const g = randomGenes();
     if (sim.lastBrain) { g.brain = sim.lastBrain.nH; g.net = sim.lastBrain.clone().mutate(0.1, 0.05); }
     const p = freeNear(...spot(2, 8));
     const d = createDodo(g, p.x, p.z, sim.stats.maxGen, null, sim.lastHeritage || []);
+    d.origin = 'newcomer';
     learn(d, 'Washed ashore on a strange island');
     sim.stats.newcomers++;
   }

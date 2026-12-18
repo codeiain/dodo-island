@@ -125,4 +125,4 @@ There are no recipes. Every item is five numbers: **hard, sharp, long, heavy, bi
 ## Controls
 
 - Tap a dodo (or pick one in the Colony panel) to follow it and see its mind; tap the ground to drop fruit; drag to orbit, scroll or pinch to zoom.
-- **Weather** buttons (Sunny, Rain, Storm, Heatwave, Cold snap, Auto), **Call dodo** calls the one you're following, **Speed ×1/×3/×8/×20** to watch evolution faster, **New colony** to start again with four random founders.
+- **Weather** buttons (Sunny, Rain, Storm, Heatwave, Cold snap, Auto), **Call dodo** calls the one you're following, **Speed ×1/×3/×8/×20** to watch evolution faster, **Add dodo** adds a dodo where you're looking (random traits, a brain and some experiences copied from a random colony member, no memories or skills; up to the island's limit of 12), **New colony** to start again with six random founders.

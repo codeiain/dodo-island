@@ -5,7 +5,8 @@ import { R, ground, freeNear } from './world.js';
 import { sim, events } from './state.js';
 import { dropFruit } from './fruit.js';
 import { start, asleep } from './behaviour.js';
-import { foundColony } from './colony.js';
+import { foundColony, addDodo } from './colony.js';
+import { CAP } from './state.js';
 import { weather, KINDS, ORDER, setWeather } from './weather.js';
 
 export const cam = { yaw: 0.6, pitch: 0.6, dist: 20, fx: 0, fz: 0 };
@@ -85,6 +86,14 @@ wx.addEventListener('click', e => {
 });
 showWeather();
 // Start over with four new random founders.
+// Add a dodo where you're looking, and follow it.
+const addBtn = document.getElementById('add');
+addBtn.onclick = () => {
+  const d = addDodo(cam.fx, cam.fz);
+  if (d) { sim.selected = d; return; }
+  addBtn.textContent = `Island full (${CAP})`;
+  setTimeout(() => { addBtn.textContent = 'Add dodo'; }, 2000);
+};
 document.getElementById('forget').onclick = () => { events.length = 0; foundColony(); };
 
 // Camera follows the selected dodo softly.

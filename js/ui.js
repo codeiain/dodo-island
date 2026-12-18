@@ -92,7 +92,7 @@ function renderMind(d) {
   if (!d) { $('mindTitle').textContent = 'No dodos left'; return; }
   const m = d.mem, a = d.act, g = d.genes;
   $('mindTitle').textContent = d.name + "'s mind";
-  $('genes').textContent = `Generation ${d.gen}, ${d.parents ? 'child of ' + d.parents.join(' & ') : 'a founder'}. `
+  $('genes').textContent = `Generation ${d.gen}, ${d.parents ? 'child of ' + d.parents.join(' & ') : d.origin === 'added' ? 'added by you' : d.origin === 'newcomer' ? 'washed ashore' : 'a founder'}. `
     + Object.entries(TRAITS).map(([k, t]) => `${t.label} ${g[k].toFixed(2)}`).join(', ') + '. '
     + `Beak practice ${Math.round(d.practice * 100)}%. ` + (d.carry ? `Holding a ${d.carry.name} (` + Object.entries(powers(d.carry)).map(([k, v]) => `${k} ${v.toFixed(2)}`).join(', ') + ').' : 'Beak empty.');
   $('status').innerHTML = esc(d.name) + ' is <b>' + (!a ? 'thinking' : d.phase === 'do' && atText[a.type] ? atText[a.type] : doingText[a.type]) + '</b>'

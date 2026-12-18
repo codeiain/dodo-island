@@ -17,11 +17,23 @@ export const START_DODOS = 5;   // founders per colony (one colony per biome)
 export const MATURE = 90;       // seconds old before a dodo can mate
 export const MATE_COOLDOWN = 120;
 export const HATCH_TIME = 20;
-export const STARVE_LIMIT = 30; // seconds with an empty stomach before dying (× size)
+// The island's difficulty dials, in one place. Mutable on purpose, so you can try settings from the console
+// (window.__dodo.BALANCE) before changing them here.
+//   regrow       multiplies how fast every berry bush regrows
+//   chill        multiplies how fast cold, wind, rain and night draw warmth away
+//   freezeAfter  seconds spent dangerously cold (below a quarter warmth) before freezing to death
+//   starve       seconds with an empty stomach before starving (× size)
+// Tested: with these, colonies mostly sustain themselves (9 newcomers in 26 minutes, against about 40 with the
+// old 1 / 1 / 60 / 30), so there are enough generations for adaptation to show. The tundra is still the hardest.
+//   studyEvery   seconds between a dodo's extra practice sessions (brain training between decisions). Training
+//                is about half of all the computing; raising this (e.g. to 4 on a Raspberry Pi) runs faster
+//                but dodos learn a little more slowly.
+export const BALANCE = { regrow: 2, chill: 0.8, freezeAfter: 90, starve: 45, studyEvery: 2 };
+export const STARVE_LIMIT = 30; // kept for reference: BALANCE.starve is what's used
 
 // Colony news shown in the panel, newest first.
 export const events = [];
 export function note(msg) {
   events.unshift({ t: sim.time, msg });
-  events.length = Math.min(events.length, 6);
+  events.length = Math.min(events.length, 10);
 }

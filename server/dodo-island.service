@@ -1,0 +1,28 @@
+# systemd service for the Dodo island server, so it runs around the clock and starts on boot.
+#
+# On the Raspberry Pi (as the user `pi`, with the game in /home/pi/dodo-island; change the paths if not):
+#   sudo cp /home/pi/dodo-island/server/dodo-island.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now dodo-island
+# Then open http://<the Pi's address>:8080 from any device on your network.
+#   systemctl status dodo-island        is it running?
+#   journalctl -u dodo-island -f        its log (saves, restarts)
+#   sudo systemctl restart dodo-island  after updating the code
+# Stopping it (or a reboot) saves first; a power cut loses at most the last few minutes (see --save-every).
+[Unit]
+Description=Dodo island simulation server
+After=network.target
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/dodo-island
+ExecStart=/usr/bin/node server/server.mjs --port 8080 --speed max --save-every 5
+Restart=always
+RestartSec=10
+# Give it time to write its save when stopped.
+TimeoutStopSec=60
+# Let the rest of the Pi stay responsive.
+Nice=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,17 +1,18 @@
-// Carrying out actions (walking, eating, foraging, sleeping, courting), the
+﻿// Carrying out actions (walking, eating, foraging, sleeping, courting), the
 // body's needs, and death. Every function works on one dodo `d`.
 import { rand, dist } from './util.js';
-import { sim, note, MATURE, MATE_COOLDOWN, STARVE_LIMIT } from './state.js';
-import { thingsNear, blocked, biomeAt, BIOMES, MAX_BERRIES } from './world.js';
+import { sim, note, MATURE, MATE_COOLDOWN, BALANCE } from './state.js';
+import { thingsNear, blocked, biomeAt, BIOMES, MAX_BERRIES, freeNear, plantBush, canPlant, cellAt } from './world.js';
 import { learn, perceive, avoid } from './memory.js';
 import { choose, busyAtBush } from './brain.js';
 import { record, reward, lifeEnded, study, tagSkill, wellbeing, REWARD, CARE } from './learner.js';
 import { eatFruit } from './fruit.js';
-import { effects, weatherAt, shelterLevel } from './weather.js';
+import { effects, weatherAt, shelterLevel, wetAt } from './weather.js';
 import { daylight, days, DAY } from './daynight.js';
-import { addItem, takeItem, onGround, shelters, startShelter, deposit, work, combine, wear, scatter, shelterTier, POWER, MATERIALS, bestPower, fires, feedFire, nearFire, nearWater } from './crafts.js';
+import { addItem, makeItem, items, takeItem, onGround, shelters, startShelter, deposit, work, combine, wear, scatter, hutTierOf, hasRoom, takes, designName, role, POWER, MATERIALS, bestPower, fires, feedFire, nearFire, nearWater } from './crafts.js';
 const PROPS0 = { hard: 0, sharp: 0, long: 0, heavy: 0, bind: 0 }; // an empty beak
 import { canMate, layEgg, removeDodo, age, grown, kin, colonyOf } from './colony.js';
+import { coldFactor, muscle, poisonFactor, upkeep, sat, capabilities } from './genes.js';
 
 export function start(d, o) {
   d.act = o; o.t0 = sim.time; d.phase = 'go'; d.pt = 0; d.side = Math.random() < 0.5 ? 1 : -1;
@@ -30,7 +31,7 @@ export const asleep = d => d.act && d.act.type === 'sleep' && d.phase === 'do';
 // A fruit landed nearby: he hears it (unless asleep) and reconsiders.
 export function hearThud(d, f) {
   if (asleep(d) || (d.act && d.act.lock)) return;
-  d.heard = { x: f.position.x, z: f.position.z };
+  d.heard = { x: f.x, z: f.z };
   perceive(d); think(d, true);
 }
 
@@ -61,7 +62,10 @@ function stepToward(d, tx, tz, speed, dt) {
 
 // ---- Beak work ----
 // Chance a beak task succeeds: mostly the beak-skill gene, plus practice in life.
-const skill = d => Math.min(1, d.genes.beak * 0.7 + d.practice * 0.5);
+// Grasping feet (a body feature) steady the work.
+const skill = d => Math.min(1, d.genes.beak * 0.7 + d.practice * 0.5 + 0.5 * sat(d.genes.hands));
+// With grasping feet he holds his tool in a foot while he eats, instead of putting it down.
+const freeBeak = d => { if (d.genes.hands < 0.5) dropCarry(d); };
 const practise = d => { d.practice = Math.min(1, d.practice + 0.03); };
 
 // Put down whatever is in his beak (he needs it free to eat).
@@ -78,7 +82,8 @@ function use(d, amount) {
 
 // ---- Skills and culture ----
 export const SKILLS = { crack: 'crack coconuts with a tool', chop: 'chop branches', cut: 'cut fibre', tinker: 'make better tools',
-  fire: 'make fire', stoke: 'keep a fire going', build: 'build huts', upgrade: 'improve huts',
+  fire: 'make fire', stoke: 'keep a fire going', build: 'build a shelter that stands', upgrade: 'make shelters better', farm: 'grow berry bushes from seeds', quarry: 'quarry stones from rocks',
+  dig: 'dig up roots', climb: 'climb trees for food', fish: 'catch fish',
   keepWarm: 'keep warm in the cold (huddling, by a fire)', keepDry: 'take shelter from rain and storms' };
 
 // He just pulled something off: it becomes (or reinforces) a skill he can
@@ -112,6 +117,9 @@ function lesson(d, a) {
     if (!sim.stats.taughtSkills.includes(k)) { sim.stats.taughtSkills.push(k); note(`${d.name} taught ${s.name} how to ${SKILLS[k]}, the first lesson of its kind`); }
   }
   s.practice = Math.min(1, s.practice + 0.05);
+  // A builder also passes on what he knows works in a shelter (and what makes it fall in).
+  if (d.mem.skills.has('build') || d.mem.skills.has('upgrade'))
+    for (const k of Object.keys(s.mem.partValue)) s.mem.partValue[k] += 0.5 * (d.mem.partValue[k] - s.mem.partValue[k]);
   if (skills.length) {
     reward(d, REWARD.teach * (kin(d, s) ? 2 : 1));
     learn(d, `Taught ${s.name} how to ${SKILLS[skills[0]]}`);
@@ -151,7 +159,7 @@ function crack(d, a) {
   if (!onGround(co)) { d.thought = 'Gone. Someone got there first.'; finish(d); return; }
   practise(d);
   // With nothing hard and heavy in his beak, a coconut almost never opens.
-  if (Math.random() < Math.min(0.95, skill(d) * (0.08 + power * 1.1))) {
+  if (Math.random() < Math.min(0.95, skill(d) * muscle(d.genes) * (0.08 + power * 1.1))) {
     takeItem(co);
     addItem('shell', co.x, co.z); // the empty shell stays: hard, a little sharp
     sim.stats.cracked++; if (power > 0.3) sim.stats.stoneCracks++;
@@ -170,30 +178,47 @@ function build(d, a) {
   d.anim = 'peck';
   if (d.pt < 1.2) return;
   const it = d.carry;
-  if (!it || it.made || !MATERIALS.includes(it.kind)) { finish(d); return; }
+  let s = a.ref && shelters.includes(a.ref) ? a.ref : null;
+  if (!it || (s ? !takes(s, it) : it.kind === 'coconut' || it.kind === 'seed')) { finish(d); return; }
   practise(d);
   if (Math.random() > 0.3 + 0.7 * skill(d)) { dropCarry(d); d.thought = 'Oops, dropped it.'; finish(d); return; }
-  let s = a.ref && shelters.includes(a.ref) ? a.ref : null;
   if (!s) {
     s = startShelter(a.x, a.z);
     s.colony = d.colony;
-    // The whole colony learns where the new hut is going up, so they bring material to the same place.
+    // The whole colony learns where the new site is, so they bring parts to the same place.
     for (const o of sim.colony) if (o.colony === d.colony) o.mem.huts.add(s.id);
-    learn(d, 'Started building a hut');
-    note(`${d.name} started a hut for the ${colonyOf(d).name}`);
+    learn(d, `Put a ${it.name} down to start a shelter`);
   }
-  const res = deposit(s, it.kind);
+  const before = s.tier, res = deposit(s, it);
   d.carry = null;
+  // He remembers what this kind of part did (see partValue in memory.js), so he works out what's worth adding.
+  const r = role(it.props), pv = d.mem.partValue;
+  const score = res === 'built' ? 2 : res === 'better' ? 1 + (s.tier - before) * 0.5 : res === 'collapsed' ? -2 : res === 'repaired' ? 0.3 : 0;
+  pv[r] += 0.3 * (score - pv[r]);
   s.builders.add(d.id);
-  reward(d, REWARD.nest);
+  reward(d, REWARD.nest); // the nesting urge: putting parts together feels good, whatever comes of it
+  const name = designName(s);
   if (res === 'built') {
     sim.stats.huts++;
+    sim.stats.maxTier = Math.max(sim.stats.maxTier || 0, s.tier);
     reward(d, REWARD.built);
     succeed(d, 'build');
-    learn(d, 'Finished a hut!');
-    note(`${d.name} finished a hut` + (s.builders.size > 1 ? ` (${s.builders.size} dodos helped)` : ''));
-    d.thought = 'Done! A roof over our heads.';
-  } else d.thought = res === 'repaired' ? 'Patched up the hut.' : `Added a ${it.name} to the hut.`;
+    learn(d, `Made a ${name} that keeps the weather off!`);
+    if (sim.stats.huts === 1) note(`${d.name} made the island's first shelter: a ${name}`);
+    else note(`${d.name} made a ${name} for the ${colonyOf(d).name}` + (s.builders.size > 1 ? ` (${s.builders.size} dodos helped)` : ''));
+    d.thought = `It stands, and it keeps the rain off! A ${name}.`;
+  } else if (res === 'better') {
+    sim.stats.maxTier = Math.max(sim.stats.maxTier || 0, s.tier);
+    reward(d, REWARD.built * s.tier); succeed(d, 'upgrade');
+    learn(d, `Adding a ${it.name} made the ${name} better`);
+    if (s.tier > (sim.stats.bestShelter || 1)) { sim.stats.bestShelter = s.tier; note(`${d.name}'s colony now has a level-${s.tier} ${name}, the best shelter yet`); }
+    d.thought = `The ${name} is better now (level ${s.tier}).`;
+  } else if (res === 'collapsed') {
+    reward(d, REWARD.collapse);
+    sim.stats.collapses = (sim.stats.collapses || 0) + 1;
+    learn(d, 'Too much roof for the frame: it fell in. More poles, or tie them.');
+    d.thought = 'Oh no, the roof fell in!';
+  } else d.thought = res === 'repaired' ? `Patched up the ${name}.` : `Added a ${it.name} to the ${name}.`;
   finish(d);
 }
 
@@ -204,7 +229,7 @@ function tinker(d, a) {
   const t = a.ref;
   if (!d.carry || !onGround(t)) { finish(d); return; }
   practise(d);
-  const wk = weatherAt(d.x, d.z), r = combine(d.carry, t, skill(d), wk !== 'rain' && wk !== 'storm');
+  const r = combine(d.carry, t, skill(d), !wetAt(d.x, d.z)); // sparks only catch in dry weather (a sandstorm is dry)
   if (r.fire) {
     sim.stats.fires++;
     reward(d, REWARD.fire); succeed(d, 'fire');
@@ -232,8 +257,9 @@ function harvest(d, a) {
   d.anim = 'peck';
   if (d.pt < 2) return;
   const t = a.ref, chop = POWER.chop(d.carry ? d.carry.props : PROPS0);
+  if (t.kind === 'rock') { quarry(d, t); return; }
   practise(d);
-  if (Math.random() < Math.min(0.95, skill(d) * (0.15 + chop * 1.5))) {
+  if (Math.random() < Math.min(0.95, skill(d) * muscle(d.genes) * (0.15 + chop * 1.5))) {
     scatter(t, 'stick', 1 + Math.floor(chop * 4)); scatter(t, 'leaf', 1);
     t.bareUntil = sim.time + 60;
     d.thought = chop > 0.2 ? `Chopped branches off ${t.name}.` : `Tugged a branch loose.`;
@@ -241,6 +267,78 @@ function harvest(d, a) {
     if (chop > 0.2 && !d.mem.chopped) { d.mem.chopped = true; learn(d, `A ${d.carry.name} chops branches off palms`); }
   } else d.thought = 'Too tough to tear off.';
   use(d, 0.06);
+  finish(d);
+}
+
+// Stones from a rock: with a bare beak it almost never works; something hard and heavy (a hammerstone)
+// breaks them off, and a strong dodo does better. This is how a colony gets enough stone to build in stone.
+function quarry(d, t) {
+  const crack = POWER.crack(d.carry ? d.carry.props : PROPS0);
+  practise(d);
+  if (Math.random() < Math.min(0.9, skill(d) * muscle(d.genes) * (0.03 + crack * 0.9))) {
+    scatter(t, 'stone', crack > 0.6 ? 2 : 1);
+    t.bareUntil = sim.time + 50;
+    sim.stats.quarried = (sim.stats.quarried || 0) + 1;
+    d.thought = 'Broke a stone off!';
+    if (crack > 0.3) succeed(d, 'quarry');
+    if (crack > 0.3 && !d.mem.quarried) { d.mem.quarried = true; learn(d, `A ${d.carry.name} breaks stones off rocks`); }
+    if (sim.stats.quarried === 1) note(`${d.name} broke a stone off a rock: the island's first quarrying`);
+  } else d.thought = d.carry ? 'Chipped it, nothing came off.' : 'Ow. My beak can\'t break rock.';
+  use(d, 0.08);
+  finish(d);
+}
+
+// ---- What body parts make possible ----
+// Anyone can try these, but without the right body part they almost never work: digging needs claws, climbing
+// needs grip, fishing needs flippers (see capabilities() in genes.js). Once a lineage has evolved the part, a
+// whole new way of eating opens up, and its dodos can learn it and teach it.
+const ROOTS = { grass: 1, forest: 0.8, wetland: 0.6, tundra: 0.4, desert: 0.3 }; // how rich each biome's soil is in roots
+function dig(d, a) {
+  d.anim = 'peck';
+  if (d.pt < 2) return;
+  const c = cellAt(d.x, d.z), claw = capabilities(d.genes).claw;
+  if (!c || c.dugUntil > sim.time) { d.thought = 'Already dug up here.'; finish(d); return; }
+  practise(d);
+  if (Math.random() < ROOTS[biomeAt(d.x, d.z)] * Math.min(0.9, (0.03 + claw * 0.8) * muscle(d.genes))) {
+    d.food = Math.min(100, d.food + 15); d.water = Math.min(100, d.water + 2); reward(d, REWARD.bite);
+    c.dugUntil = sim.time + 300;
+    d.thought = 'Dug up a juicy root!';
+    if (claw > 0.15) succeed(d, 'dig');
+    sim.stats.dug = (sim.stats.dug || 0) + 1;
+    if (claw > 0.15 && !sim.stats.firstDig) { sim.stats.firstDig = true; note(`${d.name} dug up roots with its claws, a new way to eat`); }
+  } else { c.dugUntil = sim.time + 60; d.thought = claw > 0.15 ? 'Nothing here.' : 'Scratching at the ground with my beak… nothing.'; }
+  finish(d);
+}
+function climb(d, a) {
+  d.anim = 'hop';
+  if (d.pt < 2.5) return;
+  const t = a.ref, grip = capabilities(d.genes).grip;
+  practise(d);
+  if (Math.random() < Math.min(0.9, 0.02 + grip * 0.85)) {
+    d.food = Math.min(100, d.food + 12); reward(d, REWARD.bite);
+    if (t.name.startsWith('Palm') && items.filter(i => i.kind === 'coconut').length < 66) { const p = freeNear(t.x + rand(-1.5, 1.5), t.z + rand(-1.5, 1.5)); addItem('coconut', p.x, p.z); }
+    t.climbUntil = sim.time + 60;
+    d.thought = `Climbed ${t.name} and ate what was up there!`;
+    if (grip > 0.15) succeed(d, 'climb');
+    sim.stats.climbed = (sim.stats.climbed || 0) + 1;
+    if (grip > 0.15 && !sim.stats.firstClimb) { sim.stats.firstClimb = true; note(`${d.name} climbed ${t.name} for food, a new way to eat`); }
+  } else { d.energy = Math.max(0, d.energy - 4); d.thought = 'Slipped back down.'; }
+  finish(d);
+}
+function fish(d, a) {
+  d.anim = 'peck';
+  if (d.pt < 3) return;
+  const t = a.ref, flip = capabilities(d.genes).flipper;
+  practise(d);
+  d.water = 100;
+  if (Math.random() < Math.min(0.9, 0.02 + flip * 0.8)) {
+    d.food = Math.min(100, d.food + 25); reward(d, REWARD.bite * 2);
+    t.fishUntil = sim.time + 40;
+    d.thought = `Caught a fish in ${t.name}!`;
+    if (flip > 0.15) succeed(d, 'fish');
+    sim.stats.fished = (sim.stats.fished || 0) + 1;
+    if (flip > 0.15 && !sim.stats.firstFish) { sim.stats.firstFish = true; note(`${d.name} swam out and caught a fish, a new way to eat`); }
+  } else d.thought = flip > 0.15 ? 'It got away.' : 'Splashing about. The fish are far too quick for me.';
   finish(d);
 }
 
@@ -261,6 +359,41 @@ function strip(d, a) {
   finish(d);
 }
 
+// ---- Farming ----
+// Plant the seed in his beak. Nothing comes of it for about 4 minutes, so a gardening urge (a small reward,
+// like the nesting urge) gets him started; the real payoff is a new bush that he and his colony can eat from.
+// When it first fruits the planter feels it (see cropReady) and it becomes a skill he can teach.
+function plant(d, a) {
+  d.anim = 'peck';
+  if (d.pt < 2) return;
+  const s = d.carry;
+  if (!s || s.kind !== 'seed') { finish(d); return; }
+  // He plants the spot just in front of him (a.px, a.pz), never where anyone stands: a bush blocks walking.
+  if (!canPlant(a.px, a.pz) || sim.colony.some(o => dist(o.x, o.z, a.px, a.pz) < 1.6)) { d.thought = 'No room for a bush here.'; finish(d); return; }
+  practise(d);
+  const t = plantBush(a.px, a.pz, s.poison);
+  t.planter = d.id; t.colony = d.colony;
+  d.carry = null;
+  d.mem.known.set(t.id, { t, v: 0, visits: 0, fruitful: true, left: 0, last: t.grownAt, rate: t.rate }); // he knows where it is
+  reward(d, REWARD.plant);
+  sim.stats.planted = (sim.stats.planted || 0) + 1;
+  if (sim.stats.planted === 1) note(`${d.name} planted a seed, the first on the island`);
+  learn(d, 'Planted a seed');
+  d.thought = 'In you go, little seed. Grow!';
+  finish(d);
+}
+// A planted bush just grew up: its planter (if still alive) is rewarded and gains the farming skill.
+export function cropReady(t) {
+  sim.stats.crops = (sim.stats.crops || 0) + 1;
+  const d = sim.colony.find(o => o.id === t.planter);
+  if (sim.stats.crops === 1) note(`The first planted bush is fruiting${d ? `: ${d.name} grew it` : ''}!`);
+  if (!d) return;
+  reward(d, REWARD.crop);
+  succeed(d, 'farm');
+  learn(d, `The seed I planted grew into ${t.name}!`);
+  if (!d.mem.farmed) { d.mem.farmed = true; d.thought = 'My seed grew into a bush with berries! I can grow food!'; }
+}
+
 // Raise a stocked hut a tier with the tool in his beak. Others nearby helping makes it easier.
 function workHut(d, a) {
   d.anim = 'peck';
@@ -271,16 +404,19 @@ function workHut(d, a) {
   // Many beaks make light work: each dodo close by adds to the odds.
   const helpers = sim.colony.filter(o => o !== d && dist(o.x, o.z, s.x, s.z) < 3);
   const res = work(s, d.carry, Math.min(1, skill(d) + 0.15 * helpers.length));
-  if (res === 'upgraded') {
-    sim.stats.maxTier = Math.max(sim.stats.maxTier || 1, s.tier);
+  const name = designName(s);
+  if (res === 'better' || res === 'improved') {
     s.builders.add(d.id);
-    reward(d, REWARD.built * s.tier); succeed(d, 'upgrade');
-    for (const h of helpers) { reward(h, REWARD.built); s.builders.add(h.id); }
-    learn(d, `Raised a hut to tier ${s.tier}`);
-    note(`${d.name} raised a hut to tier ${s.tier} with a ${d.carry.name}` + (helpers.length ? `, helped by ${helpers.map(h => h.name).join(' & ')}` : ''));
-    d.thought = `Tier ${s.tier}! Stronger than ever.`;
-  } else d.thought = res === 'weak' ? `My ${d.carry.name} isn't good enough for this. I need a better tool.` : 'Not quite. Keep at it.';
-  if (res === 'weak' && !d.mem.needTool) { d.mem.needTool = true; learn(d, 'Better huts need better tools'); }
+    if (res === 'better') {
+      sim.stats.maxTier = Math.max(sim.stats.maxTier || 1, s.tier);
+      reward(d, REWARD.built * s.tier); succeed(d, 'upgrade');
+      for (const h of helpers) { reward(h, REWARD.built); s.builders.add(h.id); }
+      learn(d, `Fitting the poles with a ${d.carry.name} made the ${name} better`);
+      note(`${d.name} fitted the poles of a ${name} with a ${d.carry.name}: now level ${s.tier}` + (helpers.length ? `, helped by ${helpers.map(h => h.name).join(' & ')}` : ''));
+      d.thought = `Level ${s.tier}! Tighter joints, stronger frame.`;
+    } else { reward(d, REWARD.nest); d.thought = 'The poles fit a bit better now.'; }
+  } else d.thought = res === 'weak' ? `My ${d.carry.name} can't cut wood. I need something sharp and heavy.` : 'Not quite. Keep at it.';
+  if (res === 'weak' && !d.mem.needTool) { d.mem.needTool = true; learn(d, 'Fitting poles needs a cutting tool'); }
   use(d, 0.08);
   finish(d);
 }
@@ -317,7 +453,9 @@ function stoke(d, a) {
 // ---- Fighting ----
 // Strength: mostly size, then how rested he is, less if still hurt, plus luck.
 // A weapon in the beak helps.
-const power = x => x.genes.size * (0.5 + x.energy / 200) * (x.hurtUntil > sim.time ? 0.7 : 1) * (1 + (x.carry ? POWER.fight(x.carry.props) * 0.8 : 0)) * rand(0.6, 1.4);
+// Horns and armour (body parts) count too.
+const power = x => x.genes.size * x.genes.strength * (0.5 + x.energy / 200) * (x.hurtUntil > sim.time ? 0.7 : 1) * (1 + (x.carry ? POWER.fight(x.carry.props) * 0.8 : 0))
+  * (1 + 0.8 * capabilities(x.genes).horn + 0.4 * capabilities(x.genes).armour) * rand(0.6, 1.4);
 function tally(a, b, aWon) {
   const ra = a.mem.rivals.get(b.id) || { won: 0, lost: 0 }, rb = b.mem.rivals.get(a.id) || { won: 0, lost: 0 };
   ra[aWon ? 'won' : 'lost']++; rb[aWon ? 'lost' : 'won']++;
@@ -362,15 +500,16 @@ function arrive(d, a) {
     start(o, { type: 'brawl', x: null, lock: true, ref: d, prev: o.act && o.act.ref, why: `${d.name} is attacking me!` });
   }
   if (a.type === 'heard') {
-    const f = sim.fruit.find(f => dist(f.position.x, f.position.z, d.x, d.z) < 2.5);
-    if (f) { f.userData.seenBy.add(d.id); start(d, { type: 'fruit', ref: f, x: f.position.x, z: f.position.z, stop: 0.85, why: 'Fruit! Just as I hoped.' }); }
+    const f = sim.fruit.find(f => dist(f.x, f.z, d.x, d.z) < 2.5);
+    if (f) { f.seenBy.add(d.id); start(d, { type: 'fruit', ref: f, x: f.x, z: f.z, stop: 0.85, why: 'Fruit! Just as I hoped.' }); }
     else { resolveHeard(d, false); finish(d); }
   }
   if (a.type === 'sleep') {
-    const p = shelterTier(d.x, d.z) > 0 || thingsNear(d.x, d.z, 3).find(t => t.kind === 'palm' && dist(t.x, t.z, d.x, d.z) < 2.7);
+    if (a.ref && a.ref.tier !== undefined && !hasRoom(a.ref, d) && hutTierOf(d) < a.ref.tier) { d.thought = 'The hut is full. I\'ll sleep out here.'; avoid(d, a.ref, 60); }
+    const hutT = hutTierOf(d), p = hutT > 0 || thingsNear(d.x, d.z, 3).find(t => t.kind === 'palm' && dist(t.x, t.z, d.x, d.z) < 2.7);
     d.sleepPalm = !!p; // palm shade or a hut
-    // Faster metabolism recovers faster.
-    d.sleepRate = (p ? 4 : 2) * d.genes.metabolism * rand(0.9, 1.1);
+    // Faster metabolism recovers faster. A hut beats a palm's shade, and better huts add more (see effects() in weather.js).
+    d.sleepRate = (hutT ? 4.5 : p ? 4 : 2) * d.genes.metabolism * rand(0.9, 1.1);
     d.sleepE0 = d.energy; d.sleepT0 = sim.time;
   }
   if (a.type === 'mate') {
@@ -386,10 +525,33 @@ function arrive(d, a) {
   }
 }
 
+// ---- Poison berries ----
+// Some bushes grow poisonous berries (`t.poison`, 0.5..1). They taste fine and feed him, but the poison
+// builds up in his body (`d.toxic`) and makes him sick: he loses food and energy for a while, and too much
+// kills. Poison resistance (a gene) cuts how much builds up. When he feels ill he remembers that bush is bad,
+// and so do colony mates close enough to see him retching. (Berries look purple to us, but dodos don't see that.)
+function poisoned(d, t) {
+  const load = 0.28 * t.poison * poisonFactor(d.genes);
+  d.toxic += load;
+  reward(d, -REWARD.poisonShock * load);
+  if (d.toxic < 0.1 || d.mem.poisonous.has(t.id)) return; // a resistant dodo may not even notice
+  d.mem.poisonous.add(t.id);
+  avoid(d, d.mem.known.get(t.id) || t, 600);
+  d.thought = `Urgh, ${t.name}'s berries made me sick!`;
+  learn(d, `${t.name}'s berries are poisonous`);
+  for (const o of sim.colony) if (o !== d && o.colony === d.colony && !asleep(o) && dist(o.x, o.z, d.x, d.z) < 10 && !o.mem.poisonous.has(t.id)) {
+    o.mem.poisonous.add(t.id);
+    avoid(o, o.mem.known.get(t.id) || t, 600);
+    learn(o, `${d.name} got sick on ${t.name}'s berries. Stay away.`);
+  }
+  if (sim.stats.poisonedBushes === undefined) sim.stats.poisonedBushes = 0;
+  sim.stats.poisonedBushes++;
+}
+
 // Bush foraging: check for berries, update what he believes about the bush, eat.
 function forage(d, a) {
   const k = a.ref, t = k.t;
-  dropCarry(d);
+  freeBeak(d);
   // One dodo per bush: if someone's already eating here, he can't just join in.
   if (!a.checked && d.pt < 0.1) {
     // ...unless it's family: family can share.
@@ -414,14 +576,37 @@ function forage(d, a) {
     if (b === 0) d.thought = k.fruitful ? 'Empty. Someone beat me to it, or too soon.' : 'Nothing here.';
     a.next = d.pt;
   }
-  if (t.berries > 0 && d.food < 92) {
+  // A throat pouch (a body feature) holds up to 3 berries at full size, to eat later when hungry.
+  const room = d.stash.length < Math.floor(6 * sat(d.genes.pouch) + 0.2); // up to 6 berries in a huge pouch
+  if (t.berries > 0 && (d.food < 92 || room)) {
     d.anim = 'eat';
-    if (d.pt - a.next > 0.8) { t.berries--; d.food = Math.min(100, d.food + 22); d.water = Math.min(100, d.water + 4); a.next = d.pt; a.ate++; reward(d, REWARD.bite); }
+    if (d.pt - a.next > 0.8) {
+      t.berries--; a.next = d.pt; a.ate++;
+      // Eating spreads seed: now and then a seed drops by the bush, which a dodo could plant (see plant()).
+      if (Math.random() < 0.12 && items.filter(i => i.kind === 'seed').length < 25) {
+        const p = freeNear(t.x + rand(-2.2, 2.2), t.z + rand(-2.2, 2.2)), s = makeItem('seed');
+        s.poison = t.poison || 0; addItem(s, p.x, p.z);
+      }
+      if (d.food >= 92) { d.stash.push(t.poison || 0); d.thought = 'Saving this one in my pouch for later.'; return; }
+      d.food = Math.min(100, d.food + 22); d.water = Math.min(100, d.water + 4); reward(d, REWARD.bite);
+      if (t.planted) t.eaten = (t.eaten || 0) + 1;
+      if (t.poison) { poisoned(d, t); if (d.mem.poisonous.has(t.id)) { k.left = t.berries; k.last = sim.time; finish(d); return; } }
+    }
   } else if (d.pt - a.next > 0.4) {
     k.left = t.berries; k.last = sim.time;
     if (a.ate) d.thought = `Ate ${a.ate} berr${a.ate > 1 ? 'ies' : 'y'}. Yum.`;
     finish(d);
   }
+}
+
+// He got to a hut and it's full: no shelter for him there. He remembers for a while and thinks again.
+function hutFull(d, s) {
+  if (!s || s.tier === undefined || !shelters.includes(s) || hutTierOf(d) >= s.tier || hasRoom(s, d)) return false;
+  d.thought = `The hut's full (${s.occupants.size} inside). No room for me.`;
+  if (!d.mem.hutFull) { d.mem.hutFull = true; learn(d, 'Huts only hold so many. Bigger huts hold more.'); }
+  avoid(d, s, 60);
+  finish(d);
+  return true;
 }
 
 function sleep(d, dt) {
@@ -461,16 +646,16 @@ function court(d, a) {
 function doing(d, a, dt) {
   d.pt += dt;
   if (a.type === 'fruit') {
-    d.anim = 'eat'; dropCarry(d);
+    d.anim = 'eat'; freeBeak(d);
     const f = a.ref;
-    if (d.pt > 1.2 && f.parent) {
+    if (d.pt > 1.2 && !f.eaten) {
       eatFruit(f);
       d.food = Math.min(100, d.food + 30);
       reward(d, REWARD.bite);
       if (!d.mem.ateFruit++) learn(d, 'Fruit from the sky is delicious');
-      if (d.heard && dist(d.heard.x, d.heard.z, f.position.x, f.position.z) < 2.5) resolveHeard(d, true);
+      if (d.heard && dist(d.heard.x, d.heard.z, f.x, f.z) < 2.5) resolveHeard(d, true);
     }
-    if (d.pt > 1.6 || !f.parent) finish(d);
+    if (d.pt > 1.6 || f.eaten) finish(d);
   } else if (a.type === 'bush') forage(d, a);
   else if (a.type === 'sleep') sleep(d, dt);
   else if (a.type === 'mate') court(d, a);
@@ -478,7 +663,10 @@ function doing(d, a, dt) {
   else if (a.type === 'idle') { d.anim = 'idle'; if (d.pt > a.dur) finish(d); }
   else if (a.type === 'shelter') {
     d.anim = 'idle';
-    if (a.w0 === undefined) { a.w0 = d.warmth; a.wet0 = d.wet; }
+    if (a.w0 === undefined) {
+      a.w0 = d.warmth; a.wet0 = d.wet;
+      if (hutFull(d, a.ref)) return;
+    }
     if (d.pt > a.dur) { weatherLesson(d, a); finish(d); }
   }
   else if (a.type === 'gather') gather(d, a);
@@ -490,7 +678,9 @@ function doing(d, a, dt) {
   else if (a.type === 'drink') {
     d.anim = 'peck';
     if (d.pt > 2) {
-      d.water = 100; reward(d, REWARD.bite * 2);
+      // The taste of water is worth as much as he was thirsty: drinking when full is no treat
+      // (otherwise wetland dodos, with a pond everywhere, learned to drink all day and starved).
+      reward(d, REWARD.bite * 2 * Math.min(1, (100 - d.water) / 50)); d.water = 100;
       if (!d.mem.drank) { d.mem.drank = true; learn(d, `There's water at ${a.ref.name}`); }
       d.thought = 'Ahh, water.'; finish(d);
     }
@@ -501,6 +691,10 @@ function doing(d, a, dt) {
   else if (a.type === 'harvest') harvest(d, a);
   else if (a.type === 'strip') strip(d, a);
   else if (a.type === 'work') workHut(d, a);
+  else if (a.type === 'plant') plant(d, a);
+  else if (a.type === 'dig') dig(d, a);
+  else if (a.type === 'climb') climb(d, a);
+  else if (a.type === 'fish') fish(d, a);
   else if (a.type === 'brawl') { d.anim = 'fight'; if (d.pt > 3) finish(d); } // the attacker settles it; this is a safety net
   else if (a.type === 'pet') { d.anim = 'hop'; if (d.pt > 1.6) finish(d); }
   else { d.anim = a.type === 'call' ? 'hop' : 'peck'; if (d.pt > 1.6) finish(d); }
@@ -513,10 +707,10 @@ function die(d, cause) {
   if (cause !== 'old') for (const o of sim.colony) if (o !== d && (kin(o, d) || o.colony === d.colony)) {
     const family = kin(o, d);
     reward(o, REWARD.death * (family ? CARE.family : CARE.colony));
-    if (family) learn(o, `${d.name} ${cause === 'starved' ? 'starved' : cause === 'thirst' ? 'died of thirst' : 'froze'}. I miss them.`);
+    if (family) learn(o, `${d.name} ${cause === 'starved' ? 'starved' : cause === 'thirst' ? 'died of thirst' : cause === 'poison' ? 'ate poison berries and died' : 'froze'}. I miss them.`);
   }
-  if (cause === 'starved') sim.stats.starved++; else if (cause === 'froze') sim.stats.froze++; else if (cause === 'thirst') sim.stats.thirst = (sim.stats.thirst || 0) + 1; else sim.stats.old++;
-  note(`${d.name} (gen ${d.gen}) ${cause === 'starved' ? 'starved' : cause === 'froze' ? 'froze to death' : cause === 'thirst' ? 'died of thirst' : 'died of old age'} aged ${days(age(d)).toFixed(1)} days`
+  if (cause === 'starved') sim.stats.starved++; else if (cause === 'froze') sim.stats.froze++; else if (cause === 'thirst') sim.stats.thirst = (sim.stats.thirst || 0) + 1; else if (cause === 'poison') sim.stats.poisoned = (sim.stats.poisoned || 0) + 1; else sim.stats.old++;
+  note(`${d.name} (gen ${d.gen}) ${cause === 'starved' ? 'starved' : cause === 'froze' ? 'froze to death' : cause === 'thirst' ? 'died of thirst' : cause === 'poison' ? 'died of poison berries' : 'died of old age'} aged ${days(age(d)).toFixed(1)} days`
     + (d.children ? `, leaving ${d.children} egg${d.children > 1 ? 's' : ''}` : ''));
   removeDodo(d);
 }
@@ -528,28 +722,52 @@ function die(d, cause) {
 const clamp01 = v => Math.max(0, Math.min(1, v));
 function updateWarmth(d, dt, a) {
   const k = weatherAt(d.x, d.z), lvl = shelterLevel(d), fire = nearFire(d.x, d.z), still = !a || d.phase === 'do';
-  const close = sim.colony.filter(o => o !== d && (!o.act || o.phase === 'do') && Math.abs(o.x - d.x) < 1.6 && Math.abs(o.z - d.z) < 1.6).length;
+  const hut = hutTierOf(d); // 0 = not in a hut, or the hut is full (a palm's shade is only level 1)
+  let close = 0; // dodos huddled within 1.6 m (from the grid, not by checking every dodo)
+  for (const o of dodosNear(d.x, d.z)) if (o !== d && (!o.act || o.phase === 'do') && Math.abs(o.x - d.x) < 1.6 && Math.abs(o.z - d.z) < 1.6) close++;
   const bio = BIOMES[biomeAt(d.x, d.z)];
   // Rain soaks him, and so does a damp biome (the wetland), unless he's under cover.
-  let soak = (k === 'rain' ? 0.02 : k === 'storm' ? 0.045 : 0) + bio.damp * 0.008;
-  soak *= lvl >= 2 ? 0 : lvl === 1 ? 0.4 : 1;
+  const wetSky = wetAt(d.x, d.z); // a desert sandstorm is dry
+  let soak = (wetSky ? (k === 'rain' ? 0.02 : 0.045) : 0) + bio.damp * 0.008;
+  soak *= lvl >= 2 ? 0 : hut ? 0.2 : lvl === 1 ? 0.4 : 1;
   const dry = soak ? 0 : 0.008 + (k === 'heat' ? 0.03 : 0) + (lvl ? 0.01 : 0);
   d.wet = clamp01(d.wet + dt * (soak - dry - (fire ? 0.05 : 0)));
   // Nights are chilly even in fine weather.
   // Cold biomes (the tundra) are always chilly; trees break the wind.
   // Water is cold: the air off a pond chills him, unless it's hot (then it just cools him, see weather.js).
   const hot = k === 'heat' || bio.heat > 0, pond = nearWater(d.x, d.z);
-  const chill = ((k === 'cold' ? 0.007 : k === 'storm' ? 0.004 : k === 'rain' ? 0.002 : 0) + 0.002 * (1 - daylight()) + bio.cold * 0.006 + (pond && !hot ? 0.002 : 0)) * (bio.shade ? 0.8 : 1);
-  const loss = chill * (1 + 1.5 * d.wet) / d.genes.size * (lvl ? Math.max(0.2, 1 - 0.25 * lvl) : 1) / (1 + 0.7 * (still ? close : 0));
+  const chill = ((k === 'cold' ? 0.007 : k === 'storm' ? 0.004 : k === 'rain' ? 0.002 : 0) + 0.002 * (1 - daylight()) + bio.cold * 0.006 + (pond && !hot ? 0.002 : 0)) * (bio.shade ? 0.8 : 1) * BALANCE.chill;
+  // A palm's shade cuts heat loss a quarter; a hut cuts it much more, and each tier holds the warmth in better
+  // (tier 1 keeps 65%, tier 2 42%, tier 3 27%, tier 4 18%). Cold hardiness (a gene) cuts it further.
+  const keep = hut ? Math.max(0.1, 0.65 ** hut) : lvl ? 0.75 : 1;
+  const loss = chill * (1 + 1.5 * d.wet) / d.genes.size * keep * coldFactor(d.genes) / (1 + 0.7 * (still ? close : 0));
   // He warms up whenever the weather itself isn't cold or wet (nights included,
   // so a soaked dodo can recover once the sky clears), and a dry hut warms him in any weather.
-  const harsh = k === 'cold' || k === 'storm' || k === 'rain' || bio.cold > 0;
+  // In a cold biome (the tundra) only the daytime sun warms him; at night it's harsh even in fine weather.
+  const harsh = k === 'cold' || k === 'storm' || k === 'rain' || (bio.cold > 0 && daylight() < 0.3);
   // Fire supplies heat: a strong warmth within 4.5 m, enough to beat a cold snap.
-  const gain = (harsh ? 0 : 0.01) + (lvl ? 0.004 * lvl : 0) + (fire ? 0.09 : 0) + (still ? close * 0.004 : 0);
+  // A hut also holds in body heat while he rests: +0.006 a second per tier (a fire still beats it).
+  const gain = (harsh ? 0 : 0.01) + (lvl ? 0.004 * lvl : 0) + (hut && still ? 0.006 * hut : 0) + (fire ? 0.09 : 0) + (still ? close * 0.004 : 0);
   d.warmth = clamp01(d.warmth + dt * (gain - loss));
   d.chilled = d.warmth < 0.25 ? d.chilled + dt : Math.max(0, d.chilled - dt);
   if (d.warmth < 0.6) reward(d, -REWARD.coldPain * (0.6 - d.warmth) / 0.6 * dt);
   reward(d, -REWARD.wetMisery * d.wet * dt);
+  // Home comfort: a hut feels good on a cold, wet or dark night, more so the better it is.
+  if (hut && still && (harsh || daylight() < 0.15)) reward(d, REWARD.home * hut * dt);
+}
+
+// ---- Where everyone is: a grid of 4 m squares, rebuilt each step, so "who's next to me" doesn't mean
+// checking every dodo on the island (that grew with the square of the population).
+const GRID = 4, dodoGrid = new Map();
+const gkey = (ix, iz) => ix * 1000 + iz;
+export function indexDodos() {
+  dodoGrid.clear();
+  for (const d of sim.colony) { const k = gkey(Math.floor(d.x / GRID), Math.floor(d.z / GRID)); let a = dodoGrid.get(k); if (!a) dodoGrid.set(k, a = []); a.push(d); }
+}
+// Dodos in the 3×3 squares around (x, z): everyone within 4 m, and some a little further.
+function* dodosNear(x, z) {
+  const ix = Math.floor(x / GRID), iz = Math.floor(z / GRID);
+  for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const l = dodoGrid.get(gkey(ix + a, iz + b)); if (l) yield* l; }
 }
 
 // Caring: each dodo feels how others are doing, weighted by closeness: family
@@ -577,18 +795,24 @@ export function updateDodo(d, dt) {
   // Food: faster metabolism, bigger body and longer sight all burn more.
   // Weather multiplies both (see weather.js).
   // A skilled beak costs food too (the brain power and muscle behind it).
-  d.food = Math.max(0, d.food - dt * w.food * ((sleeping ? 0.22 : running ? 0.75 : 0.5) * g.metabolism * g.size
-    + Math.max(0, g.sight - 5.5) * 0.03 + Math.max(0, g.beak - 0.2) * 0.12 + Math.max(0, g.brain - 10) * 0.005) * (1 + 0.8 * cold));
+  // Poison (see forage) wears off slowly; while it's in him he's sick.
+  d.toxic = Math.max(0, d.toxic - dt * 0.01);
+  const sick = Math.max(0, d.toxic - 0.1);
+  // (upkeep() in genes.js: what his body costs to run, also used by the time skip.)
+  d.food = Math.max(0, d.food - dt * w.food * ((sleeping ? 0.22 : running ? 0.75 : 0.5) * g.metabolism * g.size + upkeep(g)) * (1 + 0.8 * cold)
+    - dt * sick * 2); // poison makes him throw up what he has eaten
   // Energy: moving costs more the faster he's built.
   if (!sleeping) d.energy = Math.max(0, d.energy - dt * (running ? 1.3 : moving ? 0.65 : 0.25)
-    * (moving ? g.speed ** 2 * w.move : w.still) * (d.food === 0 ? 2 : 1) * (1 + 0.8 * cold));
+    * (moving ? g.speed ** 2 * w.move : w.still) * (d.food === 0 ? 2 : 1) * (1 + 0.8 * cold + 1.5 * sick));
+  if (sick) reward(d, -REWARD.sickPain * sick * dt);
+  if (d.toxic > 1.3) { die(d, 'poison'); return; }
   if (d.energy === 0 && !sleeping) {
     reward(d, REWARD.collapse);
     start(d, { type: 'sleep', x: null, lock: true, why: 'Too tired… can\'t… walk…' });
   }
   // Water: runs out faster in heat, in dry biomes and when running; rain gives a sip if he's out in it.
   d.water = Math.max(0, d.water - dt * 0.3 * w.thirst * (running ? 1.5 : 1) * (sleeping ? 0.5 : 1));
-  if (['rain', 'storm'].includes(weatherAt(d.x, d.z)) && shelterLevel(d) === 0) d.water = Math.min(100, d.water + dt * 0.25);
+  if (wetAt(d.x, d.z) && shelterLevel(d) === 0) d.water = Math.min(100, d.water + dt * 0.25);
   reward(d, REWARD.alive * dt);
   if (d.food < 30) reward(d, -REWARD.hungerPain * (1 - d.food / 30) * dt);
   if (d.water < 30) reward(d, -REWARD.thirstPain * (1 - d.water / 30) * dt);
@@ -597,21 +821,31 @@ export function updateDodo(d, dt) {
   if (d.longing > 0) reward(d, -REWARD.longing * d.longing * dt);
   if (d.energy < 20 && !sleeping) reward(d, -REWARD.tiredPain * (1 - d.energy / 20) * dt);
   d.starving = d.food === 0 ? d.starving + dt : 0;
-  if (d.starving > STARVE_LIMIT * g.size) { die(d, 'starved'); return; }
-  if (d.chilled > 60) { die(d, 'froze'); return; }
+  // Hungry with berries in his pouch: eat one.
+  if (d.food < 30 && d.stash.length && !sleeping) {
+    const p = d.stash.shift();
+    d.food = Math.min(100, d.food + 22); reward(d, REWARD.bite);
+    if (p) { d.toxic += 0.28 * p * poisonFactor(g); reward(d, -REWARD.poisonShock * 0.28 * p * poisonFactor(g)); }
+    if (!d.mem.usedPouch) { d.mem.usedPouch = true; learn(d, 'Ate a berry I saved in my pouch'); }
+  }
+  // A fat hump (a body feature) lets him go longer without food.
+  // (A store organ, a body part, also helps.)
+  if (d.starving > BALANCE.starve * g.size * (1 + 1.6 * sat(g.fat) + 1.2 * capabilities(g).store)) { die(d, 'starved'); return; }
+  if (d.chilled > BALANCE.freezeAfter) { die(d, 'froze'); return; }
   d.parched = d.water === 0 ? d.parched + dt : 0;
   if (d.parched > 40) { die(d, 'thirst'); return; }
   if (age(d) > d.lifespan) { die(d, 'old'); return; }
 
-  perceive(d);
-  if (sim.time >= d.studyAt) { d.studyAt = sim.time + 2; study(d); }
+  // Looking around 4 times a second is plenty (it was every step, the third-biggest cost of the simulation).
+  if (!(sim.time < d.lookAt)) { d.lookAt = sim.time + 0.25; perceive(d); }
+  if (sim.time >= d.studyAt) { d.studyAt = sim.time + BALANCE.studyEvery; study(d); }
   if (!d.act) think(d);
 
   const b = d.act;
   if (!b) return;
   if (d.phase === 'do') { doing(d, b, dt); return; }
   if (b.x == null) { d.phase = 'do'; arrive(d, b); return; }
-  if (b.type === 'fruit' && !b.ref.parent) { finish(d); return; }
+  if (b.type === 'fruit' && b.ref.eaten) { finish(d); return; }
   if ((b.type === 'gather' || b.type === 'crack' || b.type === 'combine') && !onGround(b.ref)) { finish(d); return; }
   if (b.type === 'teach' || (b.type === 'huddle' && !b.fire)) { // follow the dodo he's going to
     if (!sim.colony.includes(b.ref)) { finish(d); return; }

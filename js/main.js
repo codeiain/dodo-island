@@ -1,29 +1,31 @@
-// Entry point: wires the modules together and runs the frame loop.
+﻿// Entry point: wires the modules together and runs the frame loop.
 import { THREE, dist } from './util.js';
 import { scene, camera, renderer } from './scene.js';
 import { sea, updateWorld, BIOME_KEYS, biomeAt } from './world.js';
-import { sim, note } from './state.js';
+import { sim, note, BALANCE } from './state.js';
 import { pose } from './dodo-model.js';
 import { updateFruit } from './fruit.js';
-import { updateDodo, hearThud, think, asleep, care } from './behaviour.js';
+import { updateDodo, hearThud, think, asleep, care, cropReady, indexDodos } from './behaviour.js';
 import { weather, weatherIn, weatherAt, KINDS, updateWeather, drawWeather } from './weather.js';
 import { updateCrafts } from './crafts.js';
 import { foundColony, updateEggs, newcomers, averageTraits, grown } from './colony.js';
 import { renderPanel } from './ui.js';
-import { updateCamera, cam } from './controls.js';
+import { updateSpecies } from './species.js';
+import { restore, restoreNote, upgradeNote, startAutosave, save, lastSaved } from './save.js';
+import { updateCamera, cam, showSpeed, showFollow, selectPending } from './controls.js';
+import { viewing, startViewer, server } from './viewer.js';
 
-document.getElementById('loading').remove();
 
 const HEARING = 18;    // metres a thud carries
 const SAMPLE_EVERY = 20; // seconds between trait-average samples for the chart
-let nextSample = 0;
+// (When the next trait sample is due is kept in sim.nextSample, so New colony can reset it.)
 const lastKind = {}; // biome -> weather last step
 
 // One simulation step: world, falling fruit, every dodo, eggs, then bookkeeping.
 function update(dt) {
   sim.time += dt;
   updateWeather(dt);
-  updateWorld(dt, b => KINDS[weatherIn(b)].regrow);
+  for (const t of updateWorld(dt, b => KINDS[weatherIn(b)].regrow)) cropReady(t);
   for (const n of updateCrafts(dt, weatherAt)) note(n);
   // When a biome's weather changes, every dodo there who's awake and free reconsiders.
   for (const b of BIOME_KEYS) {
@@ -32,34 +34,66 @@ function update(dt) {
     lastKind[b] = k;
   }
   for (const f of updateFruit(dt))
-    for (const d of sim.colony) if (dist(d.x, d.z, f.position.x, f.position.z) < HEARING) hearThud(d, f);
+    for (const d of sim.colony) if (dist(d.x, d.z, f.x, f.z) < HEARING) hearThud(d, f);
+  indexDodos(); // who is where, once per step (dodos move only a few centimetres a step)
   for (const d of sim.colony.slice()) updateDodo(d, dt);
-  care();
+  // Feeling for others compares every dodo with every other, so twice a second is enough (the changes it
+  // feels add up in between, so nothing is lost).
+  if (!(sim.time < sim.careAt)) { sim.careAt = sim.time + 0.5; care(); }
   updateEggs();
   newcomers();
-  if (sim.time >= nextSample) {
-    nextSample = sim.time + SAMPLE_EVERY;
+  updateSpecies(); // every half day: who belongs to which species, new species and extinctions
+  if (!(sim.time < sim.nextSample)) {
+    sim.nextSample = sim.time + SAMPLE_EVERY;
     for (const c of sim.colonies) sim.history.push({ t: sim.time, colony: c.id, ...averageTraits(sim.colony.filter(d => d.colony === c.id)) });
     if (sim.history.length > 2000) sim.history.splice(0, sim.history.length - 2000);
   }
 }
 
-foundColony();
+// Served by the island server (a Raspberry Pi, say): the simulation runs there, and this page shows it (viewer.js).
+// Otherwise: carry on from the last save in this browser if there is one, or start a new island.
+if (viewing()) startViewer();
+else if (!globalThis.__server) {
+  if (!(await restore())) { foundColony(); if (restoreNote) note(restoreNote); }
+  else if (upgradeNote) note(upgradeNote);
+  startAutosave();
+}
+document.getElementById('loading').remove();
 
 const clock = new THREE.Clock();
+const savedEl = document.getElementById('saved');
 let frame = 0;
+// Each frame simulates `speed` × the real time that passed, in steps of at most 0.05 s (0.1 s at ×100 and
+// above, which halves the work). The simulation gets at most 40 ms of each frame so the page stays responsive;
+// if that isn't enough the sim runs as fast as the computer allows, and `sim.actualSpeed` says how fast that is.
+// At ×100 and ×1000 the simulation matters more than smooth pictures, so it gets more of each frame.
+const budget = () => sim.speed >= 1000 ? 150 : sim.speed >= 100 ? 70 : 40;
 function tick() {
-  const dt = Math.min(clock.getDelta(), 0.05);
-  for (let i = 0; i < sim.speed; i++) update(dt);
+  const BUDGET_MS = budget();
+  const real = clock.getDelta(), dt = Math.min(real, 0.05), want = dt * sim.speed, step = sim.speed >= 100 ? 0.1 : 0.05, t0 = performance.now();
+  let done = 0;
+  // (A viewer doesn't simulate: the server does, and its positions arrive by the stream.)
+  while (!sim.viewer && done < want - 1e-9 && performance.now() - t0 < BUDGET_MS) {
+    const s = Math.min(step, want - done); update(s); done += s;
+  }
+  // Speed actually reached: simulated seconds per real second (smoothed).
+  if (real > 0 && !sim.viewer) sim.actualSpeed = (sim.actualSpeed || 1) * 0.9 + (done / real) * 0.1;
   for (const d of sim.colony) pose(d, dt, sim.speed, grown(d));
   sea.position.y = -0.35 + Math.sin(sim.time * 0.8) * 0.05;
   updateCamera(dt);
   drawWeather(dt, cam.fx, cam.fz);
-  if (frame++ % 10 === 0) renderPanel();
+  // (A problem drawing the panels must never stop the island: it's logged and the next frame tries again.)
+  if (frame++ % 10 === 0) try {
+    if (sim.viewer) selectPending();
+    renderPanel(); showSpeed(); showFollow();
+    const at = sim.viewer ? server.lastSaved : lastSaved && lastSaved.at, secs = at ? Math.round((Date.now() - at) / 1000) : null;
+    savedEl.textContent = sim.viewer && !server.connected ? 'Reconnecting to the server…'
+      : (sim.viewer ? 'Running on the server · ' : '') + (secs == null ? 'Not saved yet' : `Saved ${secs < 60 ? secs + ' s' : Math.round(secs / 60) + ' min'} ago`);
+  } catch (e) { console.error('Drawing the panels failed:', e); }
   renderer.render(scene, camera);
   requestAnimationFrame(tick);
 }
 
 // Debug/test hook: lets tests step the simulation and inspect state.
-window.__dodo = { sim, update, weather };
-tick();
+window.__dodo = { sim, update, weather, BALANCE, foundColony, save, restore };
+if (!globalThis.__server) tick(); // the server runs its own loop (server.mjs)

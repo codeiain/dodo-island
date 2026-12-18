@@ -10,7 +10,9 @@
 // each decision the previous one becomes an experience: (what he picked,
 // reward since, options he had next). Replaying experiences teaches the network
 //   Q(picked) ≈ reward + GAMMA * best Q of the next options.
-export const TYPES = ['fruit', 'heard', 'bush', 'explore', 'wander', 'sleep', 'idle', 'mate', 'shelter', 'gather', 'crack', 'build', 'fight', 'combine', 'harvest', 'strip', 'work', 'huddle', 'stoke', 'teach', 'drink'];
+import { sim } from './state.js';
+export const TYPES = ['fruit', 'heard', 'bush', 'explore', 'wander', 'sleep', 'idle', 'mate', 'shelter', 'gather', 'crack', 'build', 'fight', 'combine', 'harvest', 'strip', 'work', 'huddle', 'stoke', 'teach', 'drink', 'plant', 'dig', 'climb', 'fish'];
+// (New option types are only ever added at the end of TYPES: older saved brains are upgraded by migrate() in save.js.)
 export const WEATHER_INPUTS = ['rain', 'storm', 'heat', 'cold']; // sunny = all zero
 // option type, 9 basics, weather, shelter level, the properties of what he holds and of the item an option is
 // about (5 each), what his held item is good for (4), beak gene, practice, hut progress, hut tier, tool fit,
@@ -19,7 +21,12 @@ export const WEATHER_INPUTS = ['rain', 'storm', 'heat', 'cold']; // sunny = all 
 // plus daylight and whether the sun is rising or setting
 // plus his longing to breed
 // plus water, whether the other dodo is from his colony, and his biome's heat, cold and damp
-export const N_FEATURES = TYPES.length + 9 + WEATHER_INPUTS.length + 1 + 5 + 5 + 4 + 2 + 3 + 4 + 4 + 2 + 1 + 5;
+// plus how sick he is, whether a bush is known to be poisonous, and his own strength, heat, cold and poison genes
+// plus his five body features (grasping feet, upright stance, throat pouch, fat hump, webbed feet) and how full his pouch is
+export const N_FEATURES = TYPES.length + 9 + WEATHER_INPUTS.length + 1 + 5 + 5 + 4 + 2 + 3 + 4 + 4 + 2 + 1 + 5 + 6 + 6 + 3 + 9;
+// (and the last nine: what his body parts make him good at, see capabilities() in genes.js)
+// (the last three: how much room is left in a shelter he might go to, whether an option leaves his home
+// range, and what the part he'd add to a shelter has done before)
 // Chance of a random choice, so he keeps trying new things: high when young, settling to 8%.
 export const exploreRate = d => Math.max(0.06, 0.35 - d.L.decisions / 250);
 const GAMMA = 0.9, LR = 0.01, BATCH = 32, BUFFER = 3000;
@@ -44,6 +51,11 @@ export const REWARD = {
   hungerPain: 0.5,   // per second, growing as food falls below 30
   tiredPain: 0.2,    // per second, growing as energy falls below 20
   thirstPain: 0.5,   // per second, growing as water falls below 30
+  plant: 0.5,        // the gardening urge: putting a seed in the ground
+  crop: 3,           // his planted seed grew into a fruiting bush
+  home: 0.04,      // per second per tier, resting in a hut on a cold, wet or dark night
+  sickPain: 0.6,     // per second × how sick (poison)
+  poisonShock: 6,    // at once, × the poison that just went in
 };
 // How much he feels for others, by closeness: himself first, then family, then the colony.
 export const CARE = { family: 0.5, colony: 0.1 };
@@ -111,15 +123,42 @@ export function lifeEnded(d, penalty) {
   d.L.pending = null;
 }
 
+// Practice: replay a batch of remembered experiences. Working out what each should teach (the target) happens
+// here; the training itself, the heaviest part, is done here too, or on the server by helper threads on other
+// CPU cores (globalThis.__trainer, see server/trainer.mjs), which train the network in shared memory.
 function replay(L) {
-  const n = Math.min(L.batch || BATCH, L.buffer.length);
+  const n = Math.min(L.batch || BATCH, L.buffer.length), trainer = globalThis.__trainer;
+  if (trainer && n && trainer.ready(L.net)) {
+    // The helper works out the targets too (it has the network): it gets each experience's input, reward and
+    // the inputs of the options that came next. Here it's only copying.
+    const nIn = L.net.nIn, batch = [];
+    let next = 0;
+    for (let i = 0; i < n; i++) { const e = L.buffer[(Math.random() * L.buffer.length) | 0]; batch.push(e); next += e.next.length; }
+    const xs = new Float32Array(n * nIn), rs = new Float32Array(n), counts = new Int32Array(n), nexts = new Float32Array(next * nIn);
+    let o = 0;
+    batch.forEach((e, i) => { xs.set(e.x, i * nIn); rs[i] = e.r; counts[i] = e.next.length; for (const f of e.next) { nexts.set(f, o * nIn); o++; } });
+    trainer.train(L.net, { xs, rs, counts, nexts, gamma: GAMMA, lr: LR, count: n });
+    L.avgLoss = L.net.tail[1]; // (the helper keeps it up to date)
+    return;
+  }
   let loss = 0;
   for (let i = 0; i < n; i++) {
     const e = L.buffer[(Math.random() * L.buffer.length) | 0];
-    let best = -Infinity;
-    for (const f of e.next) best = Math.max(best, L.net.forward(f));
-    const target = e.r + GAMMA * (e.next.length ? best : 0);
-    loss += L.net.train(e.x, target, LR);
+    loss += L.net.train(e.x, targetOf(L, e), LR);
   }
   L.avgLoss += 0.05 * (loss / n - L.avgLoss);
+}
+// What an experience should teach: the reward it brought plus the value of the best option he had next.
+// That value is the slow part (one network pass per option), so it's cached for 15 simulated seconds per
+// network, like a DQN "target network". Experiences can be shared between dodos (heritage, watching, lessons),
+// so the cache is only used by the network that filled it.
+function targetOf(L, e) {
+  let best;
+  if (e.qNet === L.net.id && sim.time - e.qAt < 15) best = e.q;
+  else {
+    best = -Infinity;
+    for (const f of e.next) best = Math.max(best, L.net.forward(f));
+    e.qNet = L.net.id; e.qAt = sim.time; e.q = best;
+  }
+  return e.r + GAMMA * (e.next.length ? best : 0);
 }

@@ -2,6 +2,7 @@
 import { THREE } from './util.js';
 import { scene, mesh } from './scene.js';
 import { itemMesh } from './crafts.js';
+import { partRole } from './genes.js';
 
 const beakC = 0xd9c35a, legC = 0xe7b23a;
 const hsl = (h, s, l) => new THREE.Color().setHSL(h, s, l).getHex();
@@ -26,13 +27,20 @@ const heartMat = spriteMaterial(c => {
 
 // Build a model for a genome. Returns the parts the pose function moves.
 export function buildModel(genes) {
-  const grey = hsl(genes.hue, 0.28, 0.56), light = hsl(genes.hue, 0.2, 0.8), dark = hsl(genes.hue, 0.25, 0.44);
+  // The body shows the genes: strong dodos are broad, cold-hardy ones are fluffy and paler, heat-tolerant ones
+  // have big wings (to shed heat), skilled beaks are longer. (Overall size is applied in pose().)
+  // (Traits have no caps, so the looks are limited to stay recognisable.)
+  const lim = v => Math.max(-2, Math.min(2.5, v));
+  const st = lim((genes.strength - 1) / 0.3), fluff = lim(genes.cold), vent = lim(genes.heat);
+  const up = lim(genes.upright), hands = lim(genes.hands), web = lim(genes.webbed);
+  const grey = hsl(genes.hue, 0.28, 0.56 + 0.08 * fluff), light = hsl(genes.hue, 0.2, 0.8 + 0.1 * fluff), dark = hsl(genes.hue, 0.25, 0.44);
   const group = new THREE.Group();
   const body = new THREE.Group(); group.add(body);
 
   const torso = mesh(new THREE.SphereGeometry(0.7, 12, 10), grey);
-  torso.scale.set(1, 0.9, 1.15); torso.position.y = 0.95; body.add(torso);
+  torso.scale.set(1 + 0.18 * st + 0.2 * fluff, 0.9 + 0.12 * fluff, 1.15 + 0.1 * st + 0.12 * fluff); torso.position.y = 0.95; body.add(torso);
   const belly = mesh(new THREE.SphereGeometry(0.55, 10, 8), light);
+  belly.scale.set(1 + 0.15 * st + 0.2 * fluff, 1, 1);
   belly.position.set(0, 0.82, 0.35); body.add(belly);
   for (let i = -1; i <= 1; i++) { // tail tuft
     const t = mesh(new THREE.ConeGeometry(0.14, 0.55, 5), 0xf2efe6);
@@ -41,7 +49,7 @@ export function buildModel(genes) {
   const wings = [];
   for (const s of [-1, 1]) {
     const w = mesh(new THREE.SphereGeometry(0.32, 8, 6), dark);
-    w.scale.set(0.35, 0.8, 1.2); w.position.set(s * 0.66, 1.0, -0.05);
+    w.scale.set(0.35, 0.8 + 0.5 * vent, 1.2 + 0.3 * vent); w.position.set(s * (0.66 + 0.12 * st + 0.1 * fluff), 1.0, -0.05);
     w.geometry.translate(0, -0.2, 0);
     body.add(w); wings.push(w);
   }
@@ -52,9 +60,19 @@ export function buildModel(genes) {
   const face = mesh(new THREE.SphereGeometry(0.3, 10, 8), 0xe8d9b0);
   face.position.set(0, 0, 0.12); face.scale.set(1.05, 0.9, 1); head.add(face);
   const beak = mesh(new THREE.ConeGeometry(0.2, 0.7, 6), beakC);
-  beak.rotation.x = Math.PI / 2; beak.position.set(0, -0.05, 0.55); beak.scale.set(1, 1, 1.2); head.add(beak);
+  beak.rotation.x = Math.PI / 2; beak.position.set(0, -0.05, 0.55); beak.scale.set(1, 1, 1.0 + 0.4 * genes.beak); head.add(beak);
   const hook = mesh(new THREE.SphereGeometry(0.14, 6, 5), 0x6b5a2a);
   hook.position.set(0, -0.08, 0.86); hook.scale.set(0.9, 0.8, 1); head.add(hook);
+  // ---- Body features (new body types) ----
+  if (genes.pouch > 0.05) { // a throat pouch: an orange sac under the beak
+    const p = mesh(new THREE.SphereGeometry(0.18, 8, 6), 0xe0893a);
+    const s = 0.6 + lim(genes.pouch) * 0.8; p.scale.set(s, s * 0.8, s * 1.3); p.position.set(0, -0.28, 0.4); head.add(p);
+  }
+  if (genes.fat > 0.05) { // a fat hump on the back, standing up above the shoulders, and a rounder body
+    const f = lim(genes.fat), h = mesh(new THREE.SphereGeometry(0.45, 9, 7), dark);
+    h.scale.set(0.6 + 0.5 * f, 0.5 + 0.6 * f, 0.7 + 0.4 * f); h.position.set(0, 1.5 + 0.25 * f, -0.4); body.add(h);
+    torso.scale.x *= 1 + 0.15 * f; torso.scale.z *= 1 + 0.1 * f; belly.scale.x *= 1 + 0.15 * f;
+  }
   const eyes = [];
   for (const s of [-1, 1]) {
     const e = mesh(new THREE.SphereGeometry(0.07, 6, 5), 0x1a1a1a, false);
@@ -64,22 +82,82 @@ export function buildModel(genes) {
   }
   const legs = [];
   for (const s of [-1, 1]) {
-    const leg = new THREE.Group(); leg.position.set(s * 0.28, 0.5, 0.05);
-    const shin = mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.5, 6), legC);
-    shin.position.y = -0.25; leg.add(shin);
-    for (let t = -1; t <= 1; t++) {
-      const toe = mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.28, 4), legC);
-      toe.rotation.x = Math.PI / 2; toe.rotation.z = t * 0.5;
-      toe.position.set(t * 0.07, -0.48, 0.1); leg.add(toe);
+    // Upright dodos stand on longer legs; grasping feet have long toes and a back claw; webbed feet have paddles.
+    const legLen = 0.5 * (1 + 0.5 * up);
+    const leg = new THREE.Group(); leg.position.set(s * 0.28, legLen, 0.05);
+    const shin = mesh(new THREE.CylinderGeometry(0.07 + 0.015 * st, 0.07 + 0.015 * st, legLen, 6), legC);
+    shin.position.y = -legLen / 2; leg.add(shin);
+    // Grasping feet: long, splayed toes that curl up at the tips, with dark claws, and a back toe.
+    const h = Math.max(0, hands), toeLen = 0.28 * (1 + 0.8 * h), spread = 0.5 + 0.35 * Math.min(1, h);
+    for (let t = -1; t <= (h > 0.3 ? 2 : 1); t++) {
+      const back = t === 2, toe = new THREE.Group();
+      const bone = mesh(new THREE.CylinderGeometry(0.035 + 0.02 * h, 0.04 + 0.02 * h, toeLen, 4), h > 0.3 ? 0x9a6a2a : legC);
+      bone.rotation.x = Math.PI / 2; bone.position.z = toeLen / 2; toe.add(bone);
+      if (h > 0.3) { const claw = mesh(new THREE.ConeGeometry(0.035, 0.12, 4), 0x3a2a1a); claw.position.set(0, 0.04, toeLen); claw.rotation.x = -0.6; toe.add(claw); }
+      toe.rotation.y = back ? Math.PI : t * spread; toe.rotation.x = -0.25 * Math.min(1, h); // curled up a little
+      toe.position.set(0, -legLen + 0.03, 0.02); leg.add(toe);
+    }
+    if (web > 0.05) { // webbed feet: a broad orange paddle spread between the toes
+      const pad = mesh(new THREE.CircleGeometry(0.16 + 0.18 * web, 10), 0xf08a1a, false);
+      pad.rotation.x = -Math.PI / 2; pad.position.set(0, -legLen + 0.03, 0.14 + 0.08 * web); leg.add(pad);
     }
     group.add(leg); legs.push(leg);
   }
+  // ---- Evolved body parts (see capabilities() in genes.js): each drawn by what it does and where it is ----
+  const clampP = v => Math.min(2, v);
+  (genes.parts || []).forEach((p, i) => {
+    const role = partRole(p), sz = clampP(p.size), ln = clampP(p.length), side = i % 2 ? -1 : 1;
+    if (role === 'horn') { // a horn (or a pair) on the head, longer as the part is longer
+      for (const s of sz > 0.3 ? [-1, 1] : [0]) {
+        const h = mesh(new THREE.ConeGeometry(0.05 + 0.12 * sz, 0.2 + 0.9 * ln * (0.5 + sz), 6), 0xe8e0c8);
+        h.position.set(s * 0.18, 0.32, 0.05); h.rotation.set(-0.5, 0, -s * 0.35); head.add(h);
+      }
+    } else if (role === 'claw') {
+      if (p.site === 'beak') { const c = mesh(new THREE.ConeGeometry(0.05 + 0.06 * sz, 0.2 + 0.4 * ln, 5), 0x3a2a1a); c.position.set(0, -0.15, 0.85); c.rotation.x = 2.2; head.add(c); }
+      else for (const leg of legs) for (let t = -1; t <= 1; t++) {
+        const c = mesh(new THREE.ConeGeometry(0.03 + 0.04 * sz, 0.12 + 0.3 * ln * (0.5 + sz), 4), 0x2a1f15);
+        c.rotation.x = Math.PI / 2; c.position.set(t * 0.09, -leg.position.y + 0.04, 0.35 + 0.1 * ln); leg.add(c);
+      }
+    } else if (role === 'grip') {
+      if (p.site === 'body') for (const s of [-1, 1]) { // little arms
+        const arm = mesh(new THREE.CylinderGeometry(0.05, 0.04, 0.3 + 0.6 * ln, 5), legC);
+        arm.position.set(s * 0.72, 0.85, 0.3); arm.rotation.set(0.9, 0, s * 0.4); body.add(arm);
+      } else for (const leg of legs) { const t = mesh(new THREE.TorusGeometry(0.12 + 0.1 * ln, 0.03, 4, 8, Math.PI), 0x9a6a2a); t.position.set(0, -leg.position.y + 0.12, 0.25); leg.add(t); }
+    } else if (role === 'flipper') {
+      if (p.site === 'body') for (const s of [-1, 1]) { // side fins
+        const f = mesh(new THREE.CircleGeometry(0.25 + 0.3 * sz, 8), 0x4a7a9a, false); f.material.side = THREE.DoubleSide;
+        f.position.set(s * 0.75, 0.75, 0); f.rotation.set(0, s * Math.PI / 2, 0.4); body.add(f);
+      } else for (const leg of legs) {
+        const f = mesh(new THREE.CircleGeometry(0.25 + 0.35 * sz, 10), 0x4a7a9a, false);
+        f.rotation.x = -Math.PI / 2; f.position.set(0, -leg.position.y + 0.035, 0.2 + 0.15 * sz); f.scale.set(1, 1.6, 1); leg.add(f);
+      }
+    } else if (role === 'armour') { // plates down the back
+      for (let k = 0; k < 4; k++) {
+        const plate = mesh(new THREE.BoxGeometry(0.5 + 0.3 * sz, 0.06 + 0.06 * sz, 0.28), 0x6e6a5e);
+        plate.position.set(0, 1.55 - k * 0.05, 0.25 - k * 0.3); plate.rotation.x = -0.3 - k * 0.25; body.add(plate);
+      }
+    } else if (role === 'fur') { // a shaggy coat
+      for (let k = 0; k < 14; k++) {
+        const a = k / 14 * Math.PI * 2, tuft = mesh(new THREE.ConeGeometry(0.1, 0.18 + 0.3 * ln * (0.5 + sz), 4), light);
+        tuft.position.set(Math.cos(a) * 0.68, 0.95 + Math.sin(k * 1.7) * 0.3, Math.sin(a) * 0.78);
+        tuft.lookAt(tuft.position.x * 3, tuft.position.y, tuft.position.z * 3); tuft.rotateX(Math.PI / 2); body.add(tuft);
+      }
+    } else if (role === 'eyes') { for (const e of eyes) e.scale.multiplyScalar(1 + 1.5 * sz); }
+    else if (role === 'nose') { const n = mesh(new THREE.SphereGeometry(0.1 + 0.12 * sz, 7, 5), 0xc98a7a); n.position.set(0, 0.02, 0.95 + 0.1 * ln); head.add(n); }
+    else if (role === 'store') { belly.scale.multiplyScalar(1 + 0.5 * sz); belly.position.y -= 0.1 * sz; }
+    else { // vestigial: a little nub where the part is
+      const nub = mesh(new THREE.SphereGeometry(0.05 + 0.05 * sz, 5, 4), dark);
+      if (p.site === 'head' || p.site === 'beak') { nub.position.set(side * 0.2, 0.3, 0); head.add(nub); } else { nub.position.set(side * 0.6, 1.1, -0.3); body.add(nub); }
+    }
+  });
   // Whatever he holds in his beak goes here (rebuilt when it changes).
   const holder = new THREE.Group(); holder.position.set(0, -0.12, 0.85); head.add(holder);
   const zzz = new THREE.Sprite(zzzMat); zzz.scale.set(0.9, 0.9, 1); zzz.visible = false;
   const heart = new THREE.Sprite(heartMat); heart.scale.set(0.7, 0.7, 1); heart.visible = false;
   scene.add(group, zzz, heart);
-  return { group, body, head, wings, legs, eyes, zzz, heart, holder, heldId: null };
+  // An upright dodo stands taller and leans back.
+  body.rotation.x = -0.35 * Math.min(1.2, Math.max(0, up));
+  return { group, body, head, wings, legs, eyes, zzz, heart, holder, heldId: null, lift: 0.5 * 0.5 * Math.max(0, up) };
 }
 
 export function removeModel(m) { scene.remove(m.group, m.zzz, m.heart); }
@@ -129,7 +207,7 @@ export function pose(d, dt, speed, grown) {
   group.scale.setScalar(scale);
   group.position.set(d.x, bob, d.z);
   group.rotation.y = d.dir;
-  body.position.y = -crouch;
+  body.position.y = d.model.lift - crouch;
   body.rotation.z = Math.sin(walkPhase) * 0.08;
   head.rotation.x = headPitch;
   legs[0].rotation.x = Math.sin(walkPhase) * 0.6;

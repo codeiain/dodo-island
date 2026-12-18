@@ -1,4 +1,4 @@
-// Materials, open-ended tools and tiered shelters.
+// Materials, open-ended tools and open-ended shelters.
 //
 // Every item is a bundle of five properties, each 0..1:
 //   hard, sharp, long, heavy, bind
@@ -18,13 +18,13 @@
 // A fire warms and dries everyone near it, burns through its fuel, and is put
 // out faster by rain. Dodos can feed it sticks, leaves or fibre.
 //
-// Shelters have unlimited tiers. A tier-1 hut is sticks and leaves. Each tier
-// above needs more materials (including fibre) and a tool whose chopping power
-// meets a bar that keeps rising (0.20, 0.36, 0.49, 0.59, …). Better huts protect
-// more, restore more sleep and last longer. Huts belong to the whole colony.
+// Shelters have no recipe either (see "Shelters" below): a shelter is whatever parts dodos bring to a site,
+// and simple physics decides whether it stands, how much it protects and how many it holds. Many designs
+// don't work. Shelters belong to the whole colony.
 import { THREE, rand, dist } from './util.js';
 import { scene, mesh } from './scene.js';
-import { R, things, freeNear, biomeAt } from './world.js';
+import { R, things, ponds, freeNear, biomeAt } from './world.js';
+import { sim } from './state.js';
 
 export const PROPS = ['hard', 'sharp', 'long', 'heavy', 'bind'];
 const RAW = {
@@ -34,6 +34,7 @@ const RAW = {
   shell:   { hard: 0.6,  sharp: 0.35, long: 0.2, heavy: 0.2,  bind: 0 },
   fiber:   { hard: 0,    sharp: 0,    long: 0.6, heavy: 0,    bind: 0.9 },
   coconut: { hard: 0.5,  sharp: 0,    long: 0.2, heavy: 0.6,  bind: 0 },
+  seed:    { hard: 0.1,  sharp: 0,    long: 0,   heavy: 0.05, bind: 0 }, // plant it and a bush grows (see plantBush in world.js)
 };
 export const MATERIALS = ['stick', 'leaf', 'fiber']; // what huts are built from (unworked)
 
@@ -81,6 +82,7 @@ export function itemMesh(it) {
   const g = new THREE.Group(), p = it.props;
   if (it.kind === 'leaf') { const m = mesh(new THREE.ConeGeometry(0.22, 0.6, 4), 0x4f9a3a, false); m.rotation.z = Math.PI / 2; m.scale.y = 0.25; m.position.y = 0.04; g.add(m); return g; }
   if (it.kind === 'fiber') { const m = mesh(new THREE.TorusGeometry(0.14, 0.03 + (it.made ? 0.02 : 0), 4, 10), 0xb8a26a, false); m.rotation.x = Math.PI / 2; m.position.y = 0.04; g.add(m); return g; }
+  if (it.kind === 'seed') { const m = mesh(new THREE.SphereGeometry(0.09, 5, 4), it.poison ? 0x5a2a7a : 0x6b4a1e, false); m.scale.y = 0.6; m.position.y = 0.05; g.add(m); return g; }
   if (it.kind === 'coconut') { const m = mesh(new THREE.SphereGeometry(0.22, 7, 6), 0x6b4423); m.position.y = 0.2; g.add(m); return g; }
   if (it.kind === 'shell' && !it.made) { const m = mesh(new THREE.SphereGeometry(0.2, 7, 4, 0, 6.3, 0, 1.6), 0x8a5a33); m.material.side = THREE.DoubleSide; m.rotation.x = Math.PI; m.position.y = 0.12; g.add(m); return g; }
   // Sticks, stones and anything made: a shaft if it's long, a head if it's hard and heavy.
@@ -172,78 +174,189 @@ export function combine(held, target, skill, dry = true) {
   return { nothing: true };
 }
 
-// ---- Shelters ----
-// A site starts at tier 0 (being built) and becomes a tier-1 hut. To go up a
-// tier it needs a stock of materials and then a dodo working it with a tool.
-export const needFor = t => t <= 1 ? { stick: 2, leaf: 1, fiber: 0 } : { stick: t + 2, leaf: t + 1, fiber: t - 1 };
-export const toolNeed = t => t <= 1 ? 0 : 1 - 0.8 ** (t - 1); // chopping power needed to reach tier t
-export const radius = s => 2.2 + 0.3 * Math.max(0, s.tier - 1);
+// ---- Shelters: designs the dodos have to work out ----
+// There is no recipe. A shelter site is a heap of whatever parts dodos bring (any item but coconuts and
+// seeds), and what each part does comes only from its properties, like tools:
+//   pole   long and stiff (a stick, a bound stick, a spear): holds things up
+//   tie    binds (fibre, cord): holds the frame together
+//   block  heavy or hard and short (a stone, a shell): a low wall that stops wind and steadies the frame
+//   cover  light and not stiff (a leaf): keeps rain and wind off, but has to be held up
+// Then simple physics decides what the design is worth (see design()):
+//   - It stands only with 2+ poles, and only if the frame can carry the roof: poles untied by fibre carry
+//     half as much, and piling on more roof than the frame holds makes it fall in (the roof is lost).
+//   - Protection comes from how much of the frame is roofed, how much is walled, and how sound it is.
+//     It has no top: more and better parts, tied and walled, protect more.
+//   - Room grows with the frame (more poles, more space) and the roof over it.
+//   - Soundness (ties, walls, enough poles, well-fitted joints) decides how well it stands up to storms.
+//   - Working a standing shelter with a sharp, heavy tool notches and fits the poles (`joints`), which makes
+//     the frame stronger and the whole thing better.
+// So 2 sticks and a leaf make a poor lean-to for one; 2 sticks and 2 leaves fall in; 4 poles, 2 ties, 4
+// leaves and a ring of stones make a warm hut for two. Nobody tells the dodos any of this: they find out
+// from what keeps them warm and dry and from what falls down, and they teach each other what worked.
+// `s.tier` is the design's protection level (0 = not a shelter yet, then 1, 2, 3, … with no top).
 export const shelters = [];
-
-function shelterMesh() {
-  const group = new THREE.Group(), poles = [];
-  for (let i = 0; i < 3; i++) { // poles leaning together into a teepee
-    const a = i / 3 * Math.PI * 2;
-    const s = mesh(new THREE.CylinderGeometry(0.05, 0.07, 2.6, 5), brown);
-    s.position.set(Math.cos(a) * 0.55, 1.1, Math.sin(a) * 0.55);
-    s.lookAt(0, 3.2, 0); s.rotateX(Math.PI / 2);
-    s.visible = false; group.add(s); poles.push(s);
-  }
-  const roof = mesh(new THREE.ConeGeometry(1.35, 1.6, 7, 1, true), 0x4f9a3a);
-  roof.material.side = THREE.DoubleSide; roof.visible = false; group.add(roof);
-  const walls = mesh(new THREE.CylinderGeometry(1.25, 1.3, 0.9, 9, 1, true), 0x8a6a3a);
-  walls.material.side = THREE.DoubleSide; walls.position.y = 0.45; walls.visible = false; group.add(walls);
-  scene.add(group);
-  return { group, poles, roof, walls };
+export const MAX_PARTS = 40; // one site can't hold more parts than this
+export function role(p) {
+  if (p.long >= 0.5 && p.hard >= 0.25) return 'pole';
+  if (p.bind >= 0.6) return 'tie';
+  if (p.heavy >= 0.5 || p.hard >= 0.5) return 'block';
+  if (p.hard < 0.3 && p.heavy < 0.3) return 'cover';
+  return 'block';
 }
+export function design(s) {
+  let poles = 0, strength = 0, cover = 0, load = 0, tie = 0, block = 0;
+  for (const part of s.parts) {
+    const p = part.props, r = role(p);
+    if (r === 'pole') { poles++; strength += p.hard * (0.5 + 0.5 * p.long) * (0.7 + 0.6 * p.heavy) * (part.made ? 1.2 : 1); }
+    else if (r === 'tie') tie += p.bind;
+    // Blocks stack into walls; worked (knapped) stones have flatter faces and fit a wall better.
+    else if (r === 'block') block += 0.4 + p.heavy + (part.made && p.hard > 0.5 ? 0.3 : 0);
+    else { cover += 0.5 + p.long; load += 0.15 + p.heavy + 0.1 * p.long; }
+  }
+  const joints = s.joints || 0;
+  const bound = poles ? Math.min(1, tie / (poles / 2)) : 0;      // about one tie per two poles holds a frame together
+  // Walls: blocks laid round the site. Enough for a ring makes a low wall (`walls` 1); keep stacking and they
+  // rise to full height (`masonry` 1 = 3 rings). Full stone walls carry the roof themselves, so a stone house
+  // needs few or no poles, and its size comes from its walls.
+  const ring = 1 + 0.8 * Math.max(poles, 2);
+  const walls = Math.min(1, block / ring), masonry = Math.min(1, Math.max(0, block / ring - 1) / 2);
+  const frame = strength * (0.5 + 0.5 * bound) * (1 + joints) + masonry * block * 0.15; // what the frame (and walls) can carry
+  const stands = (poles >= 2 || masonry >= 0.5) && frame >= load;
+  const span = Math.max(1, Math.max(poles, masonry * block / 2.5) * 0.6);
+  const roof = stands ? Math.min(1, cover / (span * 1.6)) : 0;   // share of it that's roofed
+  const sturdy = Math.min(1.5, 0.3 * Math.min(1, poles / 3) + 0.4 * bound + 0.3 * Math.min(1, block / 3) + 0.3 * joints + 0.5 * masonry);
+  const prot = stands ? roof * (1 + 1.5 * walls + 2.5 * masonry) * (0.6 + 0.6 * sturdy) * (1 + joints) * 1.6 : 0;
+  const size = Math.max(poles * 0.7, masonry * block * 0.12);
+  return { poles, cover, tie, block, frame, load, stands, roof, walls, masonry, sturdy, joints, prot,
+    level: prot >= 0.25 ? Math.max(1, Math.round(prot)) : 0,
+    room: stands && roof > 0.2 ? Math.max(1, Math.floor(size * roof + 0.5)) : 0 };
+}
+// A name for a design, from its numbers (like tools).
+export function designName(s) {
+  const d = s.d;
+  if (!d.stands) return d.poles >= 2 ? 'fallen frame' : 'pile of parts';
+  if (d.masonry >= 0.6) return d.room >= 5 ? 'stone hall' : 'stone house';
+  const noun = d.poles <= 3 ? 'lean-to' : d.poles <= 6 ? 'hut' : 'longhouse';
+  return (d.masonry > 0.2 ? 'stone-walled ' : d.walls > 0.5 ? 'walled ' : '') + (d.tie && d.tie >= d.poles / 2 ? 'tied ' : '') + noun;
+}
+export const radius = s => 1.6 + 0.2 * (s.d ? Math.max(s.d.poles, s.d.masonry * s.d.block / 2.5) : 0); // bigger frames cover more ground
 
 export function startShelter(x, z) {
-  const s = { id: nextId++, x, z, tier: 0, stock: { stick: 0, leaf: 0, fiber: 0 }, health: 1, idle: 0, builders: new Set(), ...shelterMesh() };
-  s.group.position.set(x, 0, z);
-  shelters.push(s); return s;
+  const group = new THREE.Group(); group.position.set(x, 0, z); scene.add(group);
+  const s = { id: nextId++, x, z, tier: 0, parts: [], joints: 0, health: 1, idle: 0, builders: new Set(), occupants: new Set(), group };
+  shelters.push(s); refresh_(s); return s;
 }
+// Recompute the design after a change (and redraw it).
+function refresh_(s) { s.d = design(s); s.tier = s.d.level; show(s); }
 
-const full = s => { const n = needFor(s.tier + 1); return ['stick', 'leaf', 'fiber'].every(k => s.stock[k] >= n[k]); };
-export const stockFull = s => s.tier >= 1 && full(s);
-// Does this site want a material of this kind?
-export const needs = (s, kind) => (s.tier >= 1 && s.health < 0.8) || s.stock[kind] < needFor(s.tier + 1)[kind];
-export const progress = s => { const n = needFor(s.tier + 1), tot = n.stick + n.leaf + n.fiber; return (Math.min(s.stock.stick, n.stick) + Math.min(s.stock.leaf, n.leaf) + Math.min(s.stock.fiber, n.fiber)) / tot; };
+// Does this site take this item? Any part but food, while there's space (or it needs repair).
+export const takes = (s, it) => it && it.kind !== 'coconut' && it.kind !== 'seed' && (s.parts.length < MAX_PARTS || (s.tier >= 1 && s.health < 0.8));
+export const progress = s => s.d.roof; // how much of the frame is roofed (a network input)
 
-// Drop off one material. Returns 'repaired', 'built' (a new tier-1 hut) or 'added'.
-export function deposit(s, kind) {
+// Add one part. Returns what happened:
+//   'built'     it now protects for the first time   'better'   its protection level went up
+//   'collapsed' too much roof for the frame: it fell in (roof parts scattered, some ruined)
+//   'repaired'  patched up a worn shelter             'added'    in place, no change worth noting
+export function deposit(s, item) {
   s.idle = 0;
-  if (s.tier >= 1 && s.health < 0.8) { s.health = Math.min(1, s.health + 0.3); show(s); return 'repaired'; }
-  s.stock[kind]++;
-  if (s.tier === 0 && full(s)) { s.tier = 1; s.health = 1; s.stock = { stick: 0, leaf: 0, fiber: 0 }; show(s); return 'built'; }
-  show(s); return 'added';
+  if (s.tier >= 1 && s.health < 0.8) s.health = Math.min(1, s.health + 0.3);
+  const before = s.tier, stood = s.d.stands;
+  s.parts.push({ kind: item.kind, props: { ...item.props }, made: item.made, name: item.name });
+  refresh_(s);
+  if (!s.d.stands && s.d.poles >= 2 && s.d.load > s.d.frame) return collapse(s, stood);
+  if (before === 0 && s.tier >= 1) { s.health = 1; return 'built'; }
+  if (s.tier > before) return 'better';
+  return before >= 1 && s.health < 1 ? 'repaired' : 'added';
+}
+// The roof falls in: the cover comes down around the site, and some of it is ruined.
+function collapse(s) {
+  const covers = s.parts.filter(p => role(p.props) === 'cover');
+  s.parts = s.parts.filter(p => role(p.props) !== 'cover');
+  for (const p of covers) if (Math.random() < 0.5) { const q = near(s, 1, 2.2); addItem(Object.assign(makeItem(p.kind, p.props), { made: p.made, name: p.name }), q.x, q.z); }
+  refresh_(s);
+  return 'collapsed';
 }
 
-// Work a stocked hut with a tool to raise its tier. Returns 'upgraded',
-// 'weak' (tool not good enough) or 'failed'.
+// Work a standing shelter with the tool in his beak: notching and fitting the poles. Better with a sharp,
+// heavy tool; each go helps less as the joints get better. Returns 'better' (level up), 'improved', 'weak'
+// (the tool can't cut wood), or 'failed'.
 export function work(s, tool, skill) {
   s.idle = 0;
-  if (!stockFull(s)) return 'failed';
-  if (POWER.chop(tool.props) < toolNeed(s.tier + 1)) return 'weak';
+  const chop = POWER.chop(tool.props);
+  if (!s.d.stands) return 'failed';
+  if (chop < 0.1) return 'weak';
   if (Math.random() > 0.3 + 0.6 * skill) return 'failed';
-  s.tier++; s.health = 1; s.stock = { stick: 0, leaf: 0, fiber: 0 }; show(s);
-  return 'upgraded';
+  const before = s.tier;
+  s.joints = Math.min(2, s.joints + 0.25 * chop * (1 - s.joints / 2)); s.health = Math.min(1, s.health + 0.2);
+  refresh_(s);
+  return s.tier > before ? 'better' : 'improved';
 }
+// Worth working? (A standing frame whose joints could still be better.)
+export const workable = s => s.d.stands && s.joints < 1.9;
 
-const roofColor = t => t <= 1 ? 0x4f9a3a : t === 2 ? 0xc9a45c : 0x8a6a3a;
+// ---- Looks: drawn from the design ----
+// Poles lean together over a ring as wide as the frame, the roof covers as much of it as is roofed,
+// stones make a low wall, ties show as bands. A pile that doesn't stand lies on the ground.
 function show(s) {
-  const t = s.tier;
-  s.poles.forEach((m, i) => m.visible = t >= 1 || i < s.stock.stick);
-  s.roof.visible = t >= 1 || s.stock.leaf > 0;
-  const fill = t >= 1 ? Math.max(0.15, s.health) : Math.max(0.15, s.stock.leaf / 2);
-  s.roof.scale.set(1, fill, 1);
-  s.roof.position.y = 2.3 - 0.8 * fill;
-  s.roof.material.color.setHex(roofColor(t));
-  s.walls.visible = t >= 3;
-  s.group.scale.setScalar(1 + 0.18 * Math.max(0, t - 1));
+  const g = s.group, d = s.d;
+  for (const c of g.children.slice()) g.remove(c);
+  s.roof = null;
+  const n = d.poles, ring = 0.45 + 0.13 * Math.max(n, d.masonry * d.block / 2.5), h = 2 + 0.12 * n + 0.6 * d.masonry;
+  if (!d.stands) { // a heap: poles lying about, leaves in a pile
+    s.parts.forEach((p, i) => {
+      const a = i * 2.4, r = 0.3 + (i % 3) * 0.25;
+      const m = role(p.props) === 'pole' ? mesh(new THREE.CylinderGeometry(0.05, 0.06, 1.6, 5), brown) : mesh(new THREE.SphereGeometry(0.18, 5, 4), role(p.props) === 'cover' ? 0x4f9a3a : grey);
+      if (role(p.props) === 'pole') { m.rotation.z = Math.PI / 2; m.rotation.y = a; }
+      m.position.set(Math.cos(a) * r, 0.08, Math.sin(a) * r); g.add(m);
+    });
+    return;
+  }
+  for (let i = 0; i < n; i++) {
+    const a = i / n * Math.PI * 2, m = mesh(new THREE.CylinderGeometry(0.05, 0.07, h * 1.1, 5), brown);
+    m.position.set(Math.cos(a) * ring / 2, h / 2, Math.sin(a) * ring / 2);
+    m.lookAt(0, h + 0.4, 0); m.rotateX(Math.PI / 2); g.add(m);
+  }
+  if (d.tie) { const b = mesh(new THREE.TorusGeometry(0.12, 0.04, 4, 8), 0xb8a26a, false); b.rotation.x = Math.PI / 2; b.position.y = h * 0.9; g.add(b); }
+  if (d.roof > 0) {
+    const roof = mesh(new THREE.ConeGeometry(ring + 0.35, h * 0.75, Math.max(5, n + 2), 1, true, 0, Math.PI * 2 * Math.max(0.25, d.roof)), 0x4f9a3a);
+    roof.material.side = THREE.DoubleSide; roof.position.y = h * 0.62; g.add(roof); s.roof = roof;
+  }
+  if (d.walls > 0) { // a low wall, rising to full stone walls as more blocks are laid (with a doorway gap)
+    const wh = 0.25 + 0.6 * d.walls + 1.3 * d.masonry;
+    const w = mesh(new THREE.CylinderGeometry(ring + 0.3, ring + 0.4, wh, Math.max(8, n * 2), 1, true, 0.5, Math.PI * 2 - (d.masonry > 0.3 ? 0.8 : 0)), d.masonry > 0.3 ? 0xa8a49a : 0x8d8a80);
+    w.material.side = THREE.DoubleSide; w.position.y = wh / 2; g.add(w);
+    if (s.roof) s.roof.position.y = Math.max(s.roof.position.y, wh + h * 0.3);
+  }
+  showWear(s);
 }
+// Worn shelters look it: the roof browns as it wears.
+function showWear(s) { if (s.roof && s.d.roof > 0) s.roof.material.color.setHex(s.health > 0.6 ? 0x4f9a3a : s.health > 0.3 ? 0x9a9a3a : 0x8a6a3a); }
 
-// Best shelter tier at a point (0 = none).
+// Best shelter tier at a point (0 = none), whether or not there's room (for the map and looks).
 export const shelterTier = (x, z) => shelters.reduce((m, s) => s.tier >= 1 && dist(s.x, s.z, x, z) < radius(s) ? Math.max(m, s.tier) : m, 0);
+
+// ---- Room inside a shelter ----
+// Room comes from the design: a bigger frame with a roof over it holds more (a 2-pole lean-to holds 1,
+// a roofed 4-pole hut 2–3, a roofed 8-pole longhouse 5–6). First come, first in: a dodo standing in a
+// shelter takes a place if there's one free, and keeps it until it steps out. A dodo by a full shelter
+// gets no shelter from it.
+export const capacity = s => s.tier >= 1 ? s.d.room : 0;
+export const inside = (s, d) => s.occupants.has(d.id);
+export const hasRoom = (s, d) => s.tier >= 1 && (inside(s, d) || s.occupants.size < capacity(s));
+// The tier of the hut a dodo is inside (taking a place if he's in one with room), or 0.
+export function hutTierOf(d) {
+  let best = 0;
+  for (const s of shelters) {
+    if (s.tier < 1 || dist(s.x, s.z, d.x, d.z) >= radius(s)) continue;
+    if (!inside(s, d) && s.occupants.size < capacity(s)) s.occupants.add(d.id);
+    if (inside(s, d)) best = Math.max(best, s.tier);
+  }
+  return best;
+}
+// Free the places of dodos who have stepped out (or died).
+function vacate(s, alive) {
+  for (const id of s.occupants) { const d = alive.get(id); if (!d || dist(s.x, s.z, d.x, d.z) >= radius(s)) s.occupants.delete(id); }
+}
 
 // ---- Fire ----
 export const FUEL = { stick: 120, leaf: 40, fiber: 40 }; // seconds of burning each adds
@@ -262,11 +375,13 @@ export function lightFire(x, z, fuel) {
 }
 export const nearFire = (x, z) => fires.some(f => dist(f.x, f.z, x, z) < FIRE_RADIUS);
 // Close to a pond (within 2 m of its edge): water cools the air around it.
-export const nearWater = (x, z) => things.some(t => t.kind === 'pond' && dist(t.x, t.z, x, z) < t.r + 2);
+export const nearWater = (x, z) => ponds.some(t => dist(t.x, t.z, x, z) < t.r + 2);
 export function feedFire(f, kind) { f.fuel = Math.min(600, f.fuel + FUEL[kind]); }
 function updateFires(dt, weatherAt) {
   for (const f of fires.slice()) {
-    const k = weatherAt(f.x, f.z), burn = k === 'storm' ? 4 : k === 'rain' ? 2 : 1;
+    // Rain and storms put fires out faster; a desert sandstorm only fans them a little.
+    const k = weatherAt(f.x, f.z), sand = k === 'storm' && biomeAt(f.x, f.z) === 'desert';
+    const burn = sand ? 1.5 : k === 'storm' ? 4 : k === 'rain' ? 2 : 1;
     f.fuel -= dt * burn;
     const s = Math.max(0.3, Math.min(1.3, f.fuel / 120));
     f.flame.scale.set(s, s * (0.9 + Math.random() * 0.2), s); f.core.scale.setScalar(s);
@@ -276,7 +391,8 @@ function updateFires(dt, weatherAt) {
 
 // ---- Simulation ----
 // Island-wide caps on loose materials (scarce for a big island with five colonies).
-const CAP = { stick: 30, leaf: 24, coconut: 24, fiber: 12, stone: 30 };
+// Scaled ×2.75 with the island's area (it was radius 60, now 100), so materials are as thick on the ground as before.
+const CAP = { stick: 82, leaf: 66, coconut: 66, fiber: 33, stone: 82 };
 let spawnT = 0;
 // `weatherAt(x, z)` gives the local weather: storms speed up hut decay and knock
 // coconuts down; lightning and heatwaves can start fires. Returns colony news, if any.
@@ -291,10 +407,11 @@ export function updateCrafts(dt, weatherAt) {
       news.push(k === 'storm' ? `Lightning set a fire in the ${biomeAt(t.x, t.z) === 'grass' ? 'grassland' : biomeAt(t.x, t.z)}!` : 'A bush caught fire in the heat!');
     }
   }
-  const storm = things.some(t => t.kind === 'palm' && weatherAt(t.x, t.z) === 'storm');
   spawnT += dt;
-  if (spawnT > 2) { // every 2 s, maybe a new material: a stick every ~40 s, a leaf every ~50 s; fibre and stones rarely
+  // Every 2 s, maybe new materials: three tries each, for an island 2.75× the area it was.
+  if (spawnT > 2) for (let round = 0; round < 3; round++) {
     spawnT = 0;
+    const storm = things.some(t => t.kind === 'palm' && weatherAt(t.x, t.z) === 'storm');
     const palms = things.filter(t => t.kind === 'palm'), bushes = things.filter(t => t.kind === 'bush'), rocks = things.filter(t => t.kind === 'rock');
     const pick = a => a[(Math.random() * a.length) | 0];
     const drop = (kind, from, chance) => { if (count(kind) < CAP[kind] && Math.random() < chance) { const p = near(pick(from), 1.3, 2.8); addItem(kind, p.x, p.z); } };
@@ -306,25 +423,44 @@ export function updateCrafts(dt, weatherAt) {
     drop('fiber', Math.random() < 0.6 && reeds.length ? reeds : bushes, 0.05);
     drop('stone', rocks, 0.02);
   }
+  const alive = new Map(sim.colony.map(d => [d.id, d]));
+  for (const s of shelters) vacate(s, alive);
   for (const s of shelters.slice()) {
     if (s.tier >= 1) {
-      s.health -= dt / (900 * s.tier) * (weatherAt(s.x, s.z) === 'storm' ? 3 : 1); // better huts last longer
-      show(s);
-      if (s.health <= 0) { scene.remove(s.group); shelters.splice(shelters.indexOf(s), 1); news.push(`A tier-${s.tier} hut fell apart`); }
-    } else if ((s.idle += dt) > 1800) { // half-built and ignored for 30 minutes
+      // Shelters are lasting homes, not one-off: a sound one stands for hours, a shaky one (untied, unwalled,
+      // few poles) wears out in about 40 minutes, and storms wear the shaky ones much faster. Dodos who bring
+      // parts repair it (+30% each time it is below 80%).
+      const storm = weatherAt(s.x, s.z) === 'storm' ? 1 + 4 * Math.max(0, 1 - s.d.sturdy) : 1; // stone barely notices
+      const was = s.health;
+      s.health -= dt / (2400 * (0.5 + 1.5 * s.d.sturdy)) * storm;
+      if (Math.floor(was * 10) !== Math.floor(s.health * 10)) showWear(s);
+      if (s.health <= 0) {
+        news.push(`A ${designName(s)} ${storm > 2 ? 'blew down in the storm' : 'fell apart'}`);
+        for (const p of s.parts) if (role(p.props) === 'pole' && Math.random() < 0.5) { const q = near(s, 1, 2.5); addItem(Object.assign(makeItem(p.kind, p.props), { made: p.made, name: p.name }), q.x, q.z); }
+        scene.remove(s.group); shelters.splice(shelters.indexOf(s), 1);
+      }
+    } else if ((s.idle += dt) > 1800) { // a heap nobody has added to for 30 minutes
       scene.remove(s.group); shelters.splice(shelters.indexOf(s), 1);
     }
   }
   return news;
 }
 
-export function resetCrafts() {
+// Remove every item, hut and fire (used when starting over and before restoring a save).
+export function clearCrafts() {
   for (const it of items.slice()) takeItem(it);
   for (const s of shelters) scene.remove(s.group);
   shelters.length = 0;
   for (const f of fires) scene.remove(f.group);
   fires.length = 0;
+}
+// Ids for items, huts and fires: saved and restored, so memories of huts still match.
+export const craftIds = { get: () => nextId, set: n => { nextId = Math.max(nextId, n); } };
+export const showShelter = s => refresh_(s); // after its parts were set directly (restoring a save)
+
+export function resetCrafts() {
+  clearCrafts();
   const rocks = things.filter(t => t.kind === 'rock');
   for (let i = 0; i < CAP.stone; i++) { const p = near(rocks[(i * 7) % rocks.length], 1.3, 2.5); addItem('stone', p.x, p.z); }
-  for (let i = 0; i < 20; i++) { const t = things[(Math.random() * things.length) | 0], p = near(t, 1.4, 3); addItem(i % 2 ? 'stick' : 'leaf', p.x, p.z); }
+  for (let i = 0; i < 55; i++) { const t = things[(Math.random() * things.length) | 0], p = near(t, 1.4, 3); addItem(i % 2 ? 'stick' : 'leaf', p.x, p.z); }
 }

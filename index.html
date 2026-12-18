@@ -23,6 +23,8 @@
       <h2 id="evoTitle">Evolution</h2>
       <canvas id="evo" width="560" height="260" aria-label="Average traits of living dodos over time"></canvas>
       <ul id="traits"></ul>
+      <h2>Species</h2>
+      <ul id="species" aria-label="Family tree of every species that has lived on the island"></ul>
       <h2>News</h2>
       <ul id="news"></ul>
     </details>
@@ -48,14 +50,24 @@
   </details>
 </header>
 <footer>
-  <span class="hint">WASD to move · Q/E to turn · tap a dodo to follow · tap ground for fruit · drag to look</span>
+  <span class="hint">WASD to move · Q/E to turn · tap a dodo to follow, Esc to stop · tap ground for fruit · drag to look</span>
+  <button id="unfollow" hidden>Stop following</button>
   <button id="call">Call dodo</button>
   <button id="speed">Speed ×1</button>
   <button id="add">Add dodo</button>
   <button id="forget">New colony</button>
+  <span class="hint" id="saved" aria-live="off">Not saved yet</span>
 </footer>
 <!-- three.js stays a classic script so it loads as the global THREE before the modules run -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-<script type="module" src="js/main.js"></script>
+<script type="module">
+// Served by the island server? Then this page is a viewer: build the server's island (its seed) and show what it
+// streams. Otherwise (a plain web server) the island runs here in the browser. Asked before anything is built.
+try {
+  const r = await fetch('api/hello', { cache: 'no-store' });
+  if (r.ok) { const hello = await r.json(); if (hello.server) { localStorage.setItem('dodo-island-seed', hello.seed); globalThis.__viewer = hello; } }
+} catch (e) { /* no server: run here */ }
+await import('./js/main.js');
+</script>
 </body>
 </html>
